@@ -12,19 +12,19 @@ staging y convierte el resultado en incremental dentro de Supabase.
 3. Configurar secretos en ese host, nunca en el repositorio:
 
 ```text
-SQLSERVER_CONNECTION_STRING=Server=DATA01;Database=DMI_DATOS;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;ApplicationIntent=ReadOnly
-SUPABASE_SYNC_DATABASE_URL=postgresql://sync_writer:...@.../postgres
-APP_DATABASE_RO_URL=postgresql://readonly_user:...@.../postgres
+SQLSERVER_CONNECTION_STRING=<variable-secreta-del-host>
+SUPABASE_SYNC_DATABASE_URL=<variable-secreta-del-host>
+APP_DATABASE_RO_URL=<variable-secreta-del-host>
 SYNC_EMPRESA_ID=1
 ```
 
 El acceso SQL Server solo necesita `SELECT` en las dos vistas. En la carga
 manual actual se autentica con el usuario de Windows que ya tiene acceso a
 `DATA01`; `TrustServerCertificate=True` es necesario mientras DATA01 use su
-certificado interno. El usuario
-`sync_writer` necesita acceso a `sync`, `app_sync` y a las tablas operativas
-que materializa la app; la cuenta de la aplicación solo requiere `SELECT` en
-`app_sync` y su acceso habitual a las tablas de aplicación.
+certificado interno. El usuario `sync_writer` necesita acceso a `sync`,
+`app_sync` y a las tablas operativas que materializa la app; la cuenta de la
+aplicación solo requiere `SELECT` en `app_sync` y su acceso habitual a las
+tablas de aplicación.
 
 Las URL de Supabase usan el pooler por transacción en el puerto `6543`.
 `app/database.py` desactiva las sentencias preparadas automáticas de `psycopg`

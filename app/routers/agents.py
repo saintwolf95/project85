@@ -367,7 +367,8 @@ def export_office_viva_dead_inventory(current_user: Usuario = Depends(get_curren
     output = StringIO()
     fields = ["sku", "articulo", "familia", "product_manager", "unidades", "inventario_eur", "ultima_venta", "dias_sin_venta"]
     writer = csv.DictWriter(output, fieldnames=fields)
-    writer.writeheader(); writer.writerows(dead_inventory_rows(db, current_user.empresa_id))
+    from ..export_safety import spreadsheet_records
+    writer.writeheader(); writer.writerows(spreadsheet_records(dead_inventory_rows(db, current_user.empresa_id)))
     return Response(output.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=aging_muerto_mas_180_dias.csv"})
 
 

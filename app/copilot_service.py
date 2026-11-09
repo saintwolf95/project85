@@ -11,13 +11,13 @@ from dataclasses import replace
 from datetime import date
 from numbers import Number
 from typing import Any
-from openai import OpenAI
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from fastapi import HTTPException
 from .core.security import SUPABASE_JWT_SECRET
 from .llm_usage import record_llm_usage
 from .copilot_models import create_copilot_completion, get_copilot_model_profile
+from .llm_gateway import get_openai_client, reference_data
 
 # Configuración de Logger de Auditoría
 logger = logging.getLogger(__name__)
@@ -32,7 +32,6 @@ if not logger.handlers:
 
 MAX_CONTEXT_PROMPT_CHARS = 50_000
 MAX_SQL_RESULT_ROWS = 1_000
-DEFAULT_OPENAI_TIMEOUT_SECONDS = 45.0
 
 EXPORT_MARKER_PATTERN = re.compile(
     r"<!-- sql_export: ([A-Za-z0-9+/=]+)\.([a-f0-9]{64})(?:\.(trusted|untrusted)(?:\.([A-Za-z0-9+/=]+))?)? -->"
@@ -250,20 +249,6 @@ def extract_signed_sql_export(content: str) -> tuple[str, bool, dict[str, Any]] 
     if not isinstance(query_params, dict) or "empresa_id" in query_params:
         return None
     return sql_query, trusted_query, query_params
-
-def get_openai_client():
-    api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
-        return None
-    try:
-        try:
-            timeout = float(os.environ.get("OPENAI_TIMEOUT_SECONDS", DEFAULT_OPENAI_TIMEOUT_SECONDS))
-        except (TypeError, ValueError):
-            timeout = DEFAULT_OPENAI_TIMEOUT_SECONDS
-        timeout = max(5.0, min(timeout, 120.0))
-        return OpenAI(api_key=api_key, timeout=timeout, max_retries=1)
-    except Exception:
-        return None
 
 def cleanup_old_chats(db: Session, usuario_id: int):
     from datetime import datetime, timedelta
@@ -899,11 +884,12 @@ def process_copilot_chat(
         return "\n".join(lines)
 
     # Las conversaciones simples no necesitan consultar el resumen empresarial.
+    contexto_referencia = reference_data("CONTEXTO_NEGOCIO", (contexto or "No disponible")[:MAX_CONTEXT_PROMPT_CHARS])
     if not intento and is_conversational(user_message):
-        return handle_conversational(user_message, contexto, usage_context, model_preference)
+        return handle_conversational(user_message, contexto_referencia, usage_context, model_preference)
 
     from .copilot_context import construir_resumen_operativo
-    contexto_analisis = (contexto or "")[:MAX_CONTEXT_PROMPT_CHARS]
+    contexto_analisis = contexto_referencia
     glosario = semantic_context(user_message)
     contexto_analisis = f"{contexto_analisis}\n\nDICCIONARIO SEMÁNTICO RECUPERADO:\n{glosario}".strip()
     resumen_operativo = construir_resumen_operativo(db, empresa_id)

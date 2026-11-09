@@ -3,6 +3,8 @@ import logging
 import os
 from typing import Any
 
+from .llm_gateway import create_completion
+
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +40,8 @@ def create_copilot_completion(client: Any, messages: list[dict[str, str]], model
     profile = get_copilot_model_profile(model_preference)
     model_name = str(profile["model"])
     try:
-        response = client.chat.completions.create(
+        response = create_completion(
+            client,
             model=model_name,
             messages=messages,
             reasoning_effort=str(profile["reasoning_effort"]),
@@ -49,5 +52,5 @@ def create_copilot_completion(client: Any, messages: list[dict[str, str]], model
         if model_name == fallback or not _is_model_availability_error(error):
             raise
         logger.warning("El modelo %s no está disponible; se usa %s: %s", model_name, fallback, error)
-        response = client.chat.completions.create(model=fallback, messages=messages, temperature=0.0)
+        response = create_completion(client, model=fallback, messages=messages, temperature=0.0)
         return response, fallback

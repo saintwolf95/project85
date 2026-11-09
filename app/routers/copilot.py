@@ -17,6 +17,9 @@ from ..models import Usuario, CopilotChat, CopilotMessage
 from ..api.deps import get_current_user
 from ..core.rate_limit import limiter
 from .. import models
+from ..export_safety import spreadsheet_records
+from ..llm_gateway import reference_data
+from ..upload_validation import validate_reference_upload
 
 router = APIRouter(prefix="/copilot", tags=["copilot"])
 logger = logging.getLogger(__name__)
@@ -95,21 +98,21 @@ def _exportar_informe_ejecutivo(informe: dict[str, Any], message_id: int, format
         salida = io.BytesIO()
         resultados = informe.get("resultados") if isinstance(informe.get("resultados"), dict) else {}
         with pd.ExcelWriter(salida, engine="openpyxl") as writer:
-            resumen = pd.DataFrame([
+            resumen = pd.DataFrame(spreadsheet_records([
                 {"Campo": "Tipo", "Valor": "Informe ejecutivo verificable"},
                 {"Campo": "Período actual", "Valor": f"{informe.get('periodo_actual', {}).get('inicio', 'N/D')} a {informe.get('periodo_actual', {}).get('fin', 'N/D')}"},
                 {"Campo": "Período comparable", "Valor": f"{informe.get('periodo_anterior', {}).get('inicio', 'N/D')} a {informe.get('periodo_anterior', {}).get('fin', 'N/D')}"},
                 {"Campo": "Trazabilidad", "Valor": f"Mensaje Copilot {message_id}"},
-            ])
+            ]))
             resumen.to_excel(writer, sheet_name="Resumen", index=False)
             kpis = _kpis_informe(informe)
             if kpis:
-                pd.DataFrame(kpis).to_excel(writer, sheet_name="Resumen", index=False, startrow=len(resumen) + 3)
+                pd.DataFrame(spreadsheet_records(kpis)).to_excel(writer, sheet_name="Resumen", index=False, startrow=len(resumen) + 3)
             hojas = {"Resumen"}
             for nombre, valor in resultados.items():
                 filas = _filas_informe(valor)
                 if filas:
-                    pd.DataFrame(filas).to_excel(writer, sheet_name=_nombre_hoja_informe(str(nombre), hojas), index=False)
+                    pd.DataFrame(spreadsheet_records(filas)).to_excel(writer, sheet_name=_nombre_hoja_informe(str(nombre), hojas), index=False)
             for worksheet in writer.book.worksheets:
                 for cell in worksheet[1]:
                     cell.font = Font(bold=True, color="FFFFFF")
@@ -218,6 +221,9 @@ async def upload_context_document(file: UploadFile = File(...), db: Session = De
         raise HTTPException(status_code=400, detail="El archivo excede el tamaño máximo permitido de 1MB.")
         
     filename = raw_filename.lower()
+    if not filename.endswith((".txt", ".csv", ".pdf", ".docx")):
+        raise HTTPException(status_code=400, detail="Formato de archivo no soportado. Usa .txt, .csv, .pdf o .docx")
+    validate_reference_upload(filename, content)
     text_content = ""
     
     try:
@@ -320,14 +326,14 @@ def export_chat(
     def limpiar_contenido(contenido: str) -> str:
         return re.sub(r"<!-- (?:sql_export|copilot_metrics|copilot_followups|copilot_chart|copilot_report): [\s\S]*? -->", "", contenido).strip()
 
-    filas = [
+    filas = spreadsheet_records([
         {
             "Fecha": mensaje.creado_en.strftime("%H:%M %d-%m-%Y"),
             "Rol": "Usuario" if mensaje.rol == "user" else "AI Copilot",
             "Mensaje": limpiar_contenido(mensaje.contenido),
         }
         for mensaje in mensajes
-    ]
+    ])
     nombre_base = f"conversacion_copilot_{chat.id}"
 
     if format == "csv":
@@ -466,7 +472,7 @@ def copilot_chat(request: Request, payload: ChatRequest, db: Session = Depends(g
                 if libreria_docs:
                     lib_ctx = "\n\n=== DOCUMENTOS DE REFERENCIA (LibrerIA) ===\nUsa estos documentos como base de conocimiento, terminologia y contexto del negocio:\n\n"
                     for doc in libreria_docs:
-                        lib_ctx += f"--- {doc.filename} ({doc.department}) ---\n{doc.content_text[:3000]}\n\n"
+                        lib_ctx += reference_data(f"DOCUMENTO_{doc.id}", f"Fuente: {doc.filename} ({doc.department})\n{doc.content_text[:3000]}")
                     contexto_negocio = (contexto_negocio or "") + lib_ctx
             except Exception as e_lib:
                 logger.warning(f"Error cargando docs LibrerIA: {e_lib}")
@@ -563,13 +569,14 @@ def download_message_export(
         )
         if error or not raw_data:
             raise HTTPException(status_code=500, detail="Error ejecutando la consulta original o sin datos.")
+        datos_exportables = spreadsheet_records(raw_data)
             
         if format == "xlsx":
             import pandas as pd
             
             output = io.BytesIO()
             if len(raw_data) > 0:
-                df = pd.DataFrame(raw_data)
+                df = pd.DataFrame(datos_exportables)
                 df.to_excel(output, index=False, engine='openpyxl')
             
             output.seek(0)
@@ -583,9 +590,9 @@ def download_message_export(
             output = io.StringIO()
             output.write('\ufeff') # BOM (Byte Order Mark) para que Excel lea UTF-8 correctamente (tildes/ñ)
             if len(raw_data) > 0:
-                writer = csv.DictWriter(output, fieldnames=raw_data[0].keys())
+                writer = csv.DictWriter(output, fieldnames=datos_exportables[0].keys())
                 writer.writeheader()
-                for row in raw_data:
+                for row in datos_exportables:
                     writer.writerow(row)
                     
             output.seek(0)

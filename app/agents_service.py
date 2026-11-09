@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from .agent_signals import build_evidence_bundle, get_active_signals, refresh_agent_signals
 from .agent_correlation import build_episode_bundle, refresh_agent_episodes
-from .copilot_service import get_openai_client
+from .llm_gateway import create_completion, get_openai_client, reference_data
 from .agent_execution import ExecutionProgress
 from .llm_usage import record_llm_usage
 from .models import AgentDecision, AgentEpisode, AgentInsights, AgentSettings, EmpresaConfiguracion, EmpresaEstadisticas
@@ -60,7 +60,7 @@ def _create_reasoning_completion(client, messages: list[dict], model: str, reaso
     """
     try:
         # Los modelos de razonamiento no necesitan temperatura para esta tarea.
-        return client.chat.completions.create(
+        return create_completion(client,
             model=model, messages=messages, reasoning_effort=reasoning_effort,
         ), model
     except Exception as error:
@@ -68,7 +68,7 @@ def _create_reasoning_completion(client, messages: list[dict], model: str, reaso
         if model == fallback or not _is_model_availability_error(error):
             raise
         logger.warning("El modelo %s no está disponible; se usa %s: %s", model, fallback, error)
-        return client.chat.completions.create(model=fallback, messages=messages, temperature=fallback_temperature), fallback
+        return create_completion(client, model=fallback, messages=messages, temperature=fallback_temperature), fallback
 
 
 def get_business_context(db: Session, empresa_id: int) -> str:
@@ -117,7 +117,7 @@ def _narrate(db: Session, empresa_id: int, agent: str, system_prompt: str, run_i
             "Narra solo el EVIDENCE BUNDLE. No ejecutes SQL ni calcules cifras. Cada conclusión debe citar "
             "importe, período y confianza. Declara límites cuando falte evidencia.\n\n"
             f"EVIDENCE BUNDLE:\n{json.dumps(evidence, ensure_ascii=False, default=str)}\n\n"
-            f"CONTEXTO:\n{get_business_context(db, empresa_id) or 'No configurado.'}"
+            + reference_data("CONTEXTO_NEGOCIO", get_business_context(db, empresa_id) or "No configurado.")
         )},
     ]
     try:
@@ -149,7 +149,7 @@ def run_ceo_from_signals(db: Session, empresa_id: int, run_id: str | None = None
     evidence = build_episode_bundle(db, empresa_id, limit=7)
     messages = [
         {"role": "system", "content": "Eres CEO IA. Consolida solo los episodios del evidence bundle. No ejecutes SQL ni calcules cifras. Separa riesgos y oportunidades; ordénalos por impacto ponderado dentro de su naturaleza y nunca dejes que una oportunidad desplace un riesgo de severidad 5. Cita siempre el subtotal y su tipo de impacto; nunca sumes realizado, en_riesgo y capital en una sola cifra. Cuando exista un enlace explica, descríbelo como correlación estructural, no como prueba causal. Da hasta tres decisiones con responsable, métrica, horizonte y el id de episodio de origen. Al final añade exactamente un comentario HTML <!--DECISIONS_JSON:[...]--> con una lista JSON. Cada objeto debe contener episodio_id, titulo, descripcion, responsable, metrica_objetivo y horizonte_fecha ISO. No incluyas una decisión si no puedes enlazarla a un episodio existente."},
-        {"role": "user", "content": f"EVIDENCE BUNDLE:\n{json.dumps(evidence, ensure_ascii=False, default=str)}\n\nCONTEXTO:\n{get_business_context(db, empresa_id) or 'No configurado.'}"},
+        {"role": "user", "content": f"EVIDENCE BUNDLE:\n{json.dumps(evidence, ensure_ascii=False, default=str)}\n" + reference_data("CONTEXTO_NEGOCIO", get_business_context(db, empresa_id) or "No configurado.")},
     ]
     try:
         selected_model = _configured_model("CEO_REPORT_MODEL", DEFAULT_CEO_REPORT_MODEL)
@@ -293,8 +293,8 @@ def process_agent_chat(db: Session, empresa_id: int, agent_name: str, history: l
         f"Eres el agente {normalized_agent}. Responde la pregunta usando exclusivamente el EVIDENCE BUNDLE. "
         "No ejecutas SQL ni recalculas. Si falta el dato, dilo y pide un detector o investigación. "
         "No inventes causalidad.\n\n"
-        f"EVIDENCE BUNDLE:\n{json.dumps(evidence, ensure_ascii=False, default=str)}\n\n"
-        f"CONTEXTO:\n{get_business_context(db, empresa_id) or 'No configurado.'}"
+        f"EVIDENCE BUNDLE:\n{json.dumps(evidence, ensure_ascii=False, default=str)}\n"
+        + reference_data("CONTEXTO_NEGOCIO", get_business_context(db, empresa_id) or "No configurado.")
     )
     messages = [{"role": "system", "content": prompt}, *[{"role": item["role"], "content": item["content"]} for item in history[-20:]]]
     try:

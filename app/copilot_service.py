@@ -1,4 +1,3 @@
-import os
 import logging
 import re
 import base64
@@ -18,6 +17,8 @@ from .core.security import SUPABASE_JWT_SECRET
 from .llm_usage import record_llm_usage
 from .copilot_models import create_copilot_completion, get_copilot_model_profile
 from .llm_gateway import get_openai_client, reference_data
+from .analitica_ventas import etiqueta_ejercicios_fiscales, etiqueta_ventana_fiscal, etiquetas_comparacion_fiscal
+from .copilot_evidence import crear_vista_informe
 
 # Configuración de Logger de Auditoría
 logger = logging.getLogger(__name__)
@@ -37,6 +38,8 @@ EXPORT_MARKER_PATTERN = re.compile(
     r"<!-- sql_export: ([A-Za-z0-9+/=]+)\.([a-f0-9]{64})(?:\.(trusted|untrusted)(?:\.([A-Za-z0-9+/=]+))?)? -->"
 )
 REPORT_MARKER_PATTERN = re.compile(r"<!-- copilot_report: ([A-Za-z0-9+/=]+)\.([a-f0-9]{64}) -->")
+PRESENTATION_MARKER_PATTERN = re.compile(r"<!-- (?:copilot_report|copilot_metrics|copilot_chart|copilot_visual_signature|copilot_followups|sql_export): [\s\S]*? -->")
+SIGNED_VISUAL_PATTERN = re.compile(r"<!-- copilot_(metrics|chart): ([A-Za-z0-9+/=]+) -->\n<!-- copilot_visual_signature: ([a-f0-9]{64}) -->")
 
 def _export_signature(sql_b64: str, trusted_query: bool = False, params_b64: str | None = None) -> str:
     scope = "trusted" if trusted_query else "untrusted"
@@ -59,7 +62,7 @@ def build_sql_export_marker(
     return f"<!-- sql_export: {sql_b64}.{_export_signature(sql_b64, trusted_query, params_b64)}.{scope}.{params_b64} -->"
 
 
-def build_metrics_marker(raw_data: Any, sql_query: str = "") -> str:
+def build_metrics_marker(raw_data: Any, sql_query: str = "", *, ventanas: tuple[str, ...] = ()) -> str:
     """Adjunta KPIs estructurados solo para resultados agregados de una fila."""
     tipo = "estandar"
     if isinstance(raw_data, dict) and isinstance(raw_data.get("resultados"), dict):
@@ -103,8 +106,11 @@ def build_metrics_marker(raw_data: Any, sql_query: str = "") -> str:
         return ""
     if not numeric_data:
         return ""
-    encoded = base64.b64encode(json.dumps({"data": numeric_data, "formato": formato, "tipo": tipo}).encode("utf-8")).decode("ascii")
-    return f"<!-- copilot_metrics: {encoded} -->"
+    payload = {"data": numeric_data, "formato": formato, "tipo": tipo}
+    if ventanas:
+        payload["ventanas"] = ventanas
+    encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+    return _signed_visual_marker("metrics", encoded)
 
 
 def build_chart_marker(config: dict[str, Any]) -> str:
@@ -112,7 +118,29 @@ def build_chart_marker(config: dict[str, Any]) -> str:
     encoded = base64.b64encode(
         json.dumps(config, ensure_ascii=False, default=str, separators=(",", ":")).encode("utf-8")
     ).decode("ascii")
-    return f"<!-- copilot_chart: {encoded} -->"
+    return _signed_visual_marker("chart", encoded)
+
+
+def _visual_signature(kind: str, payload_b64: str) -> str:
+    return hmac.new(SUPABASE_JWT_SECRET.encode("utf-8"), f"visual:{kind}:{payload_b64}".encode("ascii"), hashlib.sha256).hexdigest()
+
+
+def _signed_visual_marker(kind: str, encoded: str) -> str:
+    return f"<!-- copilot_{kind}: {encoded} -->\n<!-- copilot_visual_signature: {_visual_signature(kind, encoded)} -->"
+
+
+def extract_signed_visuals(content: str) -> dict[str, Any]:
+    visuals = {}
+    for kind, encoded, signature in SIGNED_VISUAL_PATTERN.findall(content):
+        if not hmac.compare_digest(signature, _visual_signature(kind, encoded)):
+            continue
+        try:
+            parsed = json.loads(base64.b64decode(encoded, validate=True).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if isinstance(parsed, dict):
+            visuals.setdefault("indicadores" if kind == "metrics" else "grafico", parsed)
+    return visuals
 
 
 def _report_signature(payload_b64: str) -> str:
@@ -130,7 +158,13 @@ def build_report_artifact_marker(dossier: dict[str, Any]) -> str:
         "periodo_actual": dossier.get("periodo_actual", {}),
         "periodo_anterior": dossier.get("periodo_anterior", {}),
         "resultados": dossier.get("resultados", {}),
+        "medida": dossier.get("medida"),
+        "vista": crear_vista_informe(dossier),
     }
+    return encode_report_artifact(payload)
+
+
+def encode_report_artifact(payload: dict[str, Any]) -> str:
     encoded = base64.b64encode(
         json.dumps(payload, ensure_ascii=False, default=str, separators=(",", ":")).encode("utf-8")
     ).decode("ascii")
@@ -139,7 +173,8 @@ def build_report_artifact_marker(dossier: dict[str, Any]) -> str:
 
 def extract_signed_report_artifact(content: str) -> dict[str, Any] | None:
     """Recupera un dossier exportable solo si su firma es válida."""
-    match = REPORT_MARKER_PATTERN.search(content)
+    # The server appends the signed report after the human-readable narrative.
+    match = next(reversed(list(REPORT_MARKER_PATTERN.finditer(content))), None)
     if not match:
         return None
     encoded, signature = match.groups()
@@ -152,6 +187,23 @@ def extract_signed_report_artifact(content: str) -> dict[str, Any] | None:
     if not isinstance(payload, dict) or payload.get("type") != "informe_ejecutivo":
         return None
     return payload
+
+
+def guardar_resultado_simple(intento: Any, rows: list, *, block: str = "datos", medida: str | None = None,
+                            filtros: dict | None = None, ultimo_dato: Any = None, aviso: str | None = None,
+                            estado: str | None = None) -> str:
+    """Freeze the rows received by the renderer, never the query used to read them."""
+    actual = {"inicio": intento.fecha_inicio, "fin": intento.fecha_fin} if intento else {}
+    prev = {"inicio": intento.fecha_inicio_comparacion, "fin": intento.fecha_fin_comparacion} if intento else {}
+    filas = [{k: v for k, v in row.items() if not isinstance(v, (dict, list, tuple, set))} for row in rows if isinstance(row, dict)]
+    return build_report_artifact_marker({
+        "medida": medida or (intento.medida if intento else "senales"),
+        "periodo_actual": actual, "periodo_anterior": prev,
+        "filtros": filtros if filtros is not None else (intento.parametros if intento else {}),
+        "ultimo_dato": ultimo_dato, "aviso": aviso,
+        "resultados": {block: filas},
+        "estados": {block: estado} if estado else {},
+    })
 
 
 def build_followups_marker(intento: Any) -> str:
@@ -402,7 +454,7 @@ Contexto de la empresa: {contexto or 'No disponible'}"""
         )
         if usage_context:
             record_llm_usage(response=response, feature="copilot_conversation", model=model_name, **usage_context)
-        return response.choices[0].message.content.strip()
+        return PRESENTATION_MARKER_PATTERN.sub("", response.choices[0].message.content or "").strip()
     except Exception:
         return "¡Hola! Soy tu AI Copilot. Puedo analizar tu inventario, ventas, y métricas ABC/XYZ. ¿Qué necesitas saber?"
 
@@ -553,14 +605,6 @@ def execute_sql(
         return None, "La consulta SQL no pudo ejecutarse. Verifica que los nombres de las tablas y columnas sean correctos."
 
 
-def etiqueta_ejercicios_fiscales(inicio: date, fin: date) -> str:
-    """FY se identifica por el año de inicio (mayo); conserva rangos entre ejercicios."""
-    def ejercicio(fecha: date) -> int:
-        return fecha.year if fecha.month >= 5 else fecha.year - 1
-    primero, ultimo = ejercicio(inicio), ejercicio(fin)
-    return f"FY{primero}" if primero == ultimo else f"FY{primero}–FY{ultimo}"
-
-
 def calcular_kpis_resumen_multidimensional(db: Session, intento: Any, empresa_id: int) -> tuple[dict[str, Any], str]:
     """Calcula cabecera ejecutiva con los mismos filtros del desglose solicitado."""
     from .analitica_ventas import crear_cte_abc_ventas
@@ -677,11 +721,14 @@ def renderizar_rankings_compartidos(db: Session, intento: Any, empresa_id: int, 
         lineas.append("El ranking de clientes excluye ventas sin cliente identificado; esas ventas siguen incluidas en los totales generales.")
     resultados: dict[str, Any] = {}
     estados = []
+    estados_vista = {}
     for dimension in intento.dimensiones:
         for direccion in direcciones:
             titulo = f"{nombres.get(dimension, dimension)} · {direccion}"
+            bloque = f"{direccion}_{dimension}"
             if dimension not in nombres:
                 estados.append({"Bloque": titulo, "Estado": "No disponible"})
+                estados_vista[bloque] = "No disponible"
                 lineas.append(f"### {titulo}\n\nEste desglose todavía no está disponible para rankings comparativos.")
                 continue
             try:
@@ -690,10 +737,12 @@ def renderizar_rankings_compartidos(db: Session, intento: Any, empresa_id: int, 
                 db.rollback()
                 logger.exception("No se pudo calcular el ranking %s", titulo)
                 estados.append({"Bloque": titulo, "Estado": "Error de cálculo"})
+                estados_vista[bloque] = "Error de cálculo"
                 lineas.append(f"### {titulo}\n\nNo se pudo calcular este bloque; no se considera que tenga valor cero.")
                 continue
-            resultados[f"{direccion}_{dimension}"] = filas
+            resultados[bloque] = filas
             estados.append({"Bloque": titulo, "Estado": "Calculado" if filas else "Sin movimientos de ese signo"})
+            estados_vista[bloque] = estados[-1]["Estado"]
             if not filas:
                 lineas.append(f"### {titulo}\n\nNo se han identificado {direccion} en los períodos consultados.")
                 continue
@@ -711,7 +760,9 @@ def renderizar_rankings_compartidos(db: Session, intento: Any, empresa_id: int, 
     if revision_inicial != revision_final:
         return "Los datos de ventas cambiaron durante la consulta. No se publica una comparación mezclando revisiones; inténtalo de nuevo."
     informe = {"medida": "ventas_eur", "periodo_actual": {"inicio": actual[0].isoformat(), "fin": actual[1].isoformat()},
-               "periodo_anterior": {"inicio": anterior[0].isoformat(), "fin": anterior[1].isoformat()}, "resultados": resultados}
+               "periodo_anterior": {"inicio": anterior[0].isoformat(), "fin": anterior[1].isoformat()}, "resultados": resultados,
+               "filtros": filtros, "ultimo_dato": fin_real, "estados": estados_vista,
+               "aviso": "Los extremos con registros no certifican que la carga esté completa."}
     return "\n\n".join([*lineas, build_report_artifact_marker(informe)])
 
 def interpret_results(
@@ -824,7 +875,7 @@ Contexto del Negocio: {contexto}
     
     if usage_context:
         record_llm_usage(response=response, feature="copilot_interpretation", model=model_name, **usage_context)
-    reply = response.choices[0].message.content.strip()
+    reply = PRESENTATION_MARKER_PATTERN.sub("", response.choices[0].message.content or "").strip()
     usage = getattr(response, "usage", None)
     if usage:
         logger.info(
@@ -877,11 +928,16 @@ def process_copilot_chat(
         family_match = re.search(r"familia\s+['\"]?([^'\"?.!,]+)", user_message, flags=re.IGNORECASE)
         signals = buscar_senales(db, empresa_id, entidad=family_match.group(1).strip() if family_match else None)
         if not signals:
-            return "No hay señales verificadas activas para ese alcance. Esto no demuestra que no exista un problema: puede faltar histórico o un detector específico."
+            return "No hay señales verificadas activas para ese alcance. Esto no demuestra que no exista un problema: puede faltar histórico o un detector específico.\n\n" + guardar_resultado_simple(
+                None, [], block="senales", filtros={"familia": family_match.group(1).strip()} if family_match else {})
         lines = ["Señales verificadas, ordenadas por impacto EUR:"]
         for signal in signals[:7]:
             lines.append(f"- {signal['entidad']} · {signal['detector']} · impacto €{signal['impacto_eur']:,.2f} · confianza {signal['confianza']:.0%} · período {signal['periodo'][0]}–{signal['periodo'][1]}.")
-        return "\n".join(lines)
+        filas_senales = [{k: signal[k] for k in ("entidad", "detector", "agente", "impacto_eur", "estado")} | {
+            "periodo_inicio": signal["periodo"][0], "periodo_fin": signal["periodo"][1], "confianza_pct": signal["confianza"] * 100,
+        } for signal in signals[:7]]
+        artifact = guardar_resultado_simple(None, filas_senales, block="senales", filtros={"familia": family_match.group(1).strip()} if family_match else {})
+        return "\n".join(lines) + "\n\n" + artifact
 
     # Las conversaciones simples no necesitan consultar el resumen empresarial.
     contexto_referencia = reference_data("CONTEXTO_NEGOCIO", (contexto or "No disponible")[:MAX_CONTEXT_PROMPT_CHARS])
@@ -909,8 +965,8 @@ def process_copilot_chat(
                 if re.search(r"(?:%\s*(?:mgd?|margen)|(?:mgd?|margen)\s*%|porcentaje\s+(?:de\s+)?(?:mgd?|margen))", normalized_message):
                     return "En el análisis multidimensional aún no puedo combinar porcentajes de margen con otras métricas. Indica cada importe por separado o solicita el porcentaje en otra pregunta."
                 etiquetas = {"ventas_eur": "Ventas", "ventas_unidades": "Unidades", "margen_eur": "Margen bruto", "mgd_eur": "MGD"}
-                respuestas, bloques = [], {}
-                periodo_actual, periodo_anterior = {}, {}
+                respuestas, bloques, estados_multimetrica, ventanas_bloques = [], {}, {}, {}
+                ventanas_metricas = []
                 for metrica in intento.metricas_solicitadas:
                     subintento = replace(intento, medida=metrica, metricas_solicitadas=())
                     respuesta_metrica = process_copilot_chat(db, history, empresa_id, model_preference, contexto, contexto_intencion, _intento_forzado=subintento)
@@ -919,13 +975,25 @@ def process_copilot_chat(
                     if informe_metrica:
                         periodo_actual = informe_metrica.get("periodo_actual", {})
                         periodo_anterior = informe_metrica.get("periodo_anterior", {})
+                        ventana_metrica = (periodo_actual, periodo_anterior)
+                        ventanas_metricas.append(ventana_metrica)
                         for nombre, valor in informe_metrica.get("resultados", {}).items():
                             bloques[f"{metrica}_{nombre}"] = valor
+                            ventanas_bloques[f"{metrica}_{nombre}"] = ventana_metrica
                             if metrica == "ventas_eur" and nombre == "resumen":
                                 bloques["resumen"] = valor
+                                ventanas_bloques["resumen"] = ventana_metrica
+                        for bloque in informe_metrica.get("vista", {}).get("bloques", []):
+                            if bloque.get("detalle"):
+                                estados_multimetrica[f"{metrica}_{bloque['clave']}"] = bloque["detalle"]
                     else:
-                        bloques[f"{metrica}_estado"] = [{"Bloque": etiquetas[metrica], "Estado": "No se pudo preparar"}]
-                informe = {"periodo_actual": periodo_actual, "periodo_anterior": periodo_anterior, "resultados": bloques}
+                        estados_multimetrica[metrica] = "No se pudo preparar"
+                mismo_periodo = bool(ventanas_metricas) and all(w == ventanas_metricas[0] for w in ventanas_metricas)
+                informe = {"medida": "resumen_financiero", "periodo_actual": ventanas_metricas[0][0] if mismo_periodo else {},
+                           "periodo_anterior": ventanas_metricas[0][1] if mismo_periodo else {}, "resultados": bloques,
+                           "filtros": intento.parametros, "estados": estados_multimetrica,
+                           "ventanas_bloques": {} if mismo_periodo else ventanas_bloques,
+                           "aviso": "Los bloques usaron ventanas distintas; consulta las fechas de cada bloque." if ventanas_metricas and not mismo_periodo else None}
                 return "\n\n".join([*respuestas, build_report_artifact_marker(informe)])
             # Las tablas son deterministas: ninguna dimensión solicitada queda
             # a discreción del modelo ni desaparece por el ranking de SKU.
@@ -962,7 +1030,6 @@ def process_copilot_chat(
             if intento.medida == "ventas_eur" and re.search(r"\bresumen\b", normalized_message):
                 resumen_kpis, aviso_kpis = calcular_kpis_resumen_multidimensional(db, intento, empresa_id)
                 resultados["resumen"] = [resumen_kpis]
-                lineas.insert(0, build_metrics_marker({"resultados": {"resumen": [resumen_kpis]}}))
                 lineas.append(aviso_kpis)
                 if not intento.comparacion and resumen_kpis.get("fecha_maxima_actual"):
                     from .copilot_orchestrator import _periodo_interanual_equivalente
@@ -973,7 +1040,12 @@ def process_copilot_chat(
                                           fecha_inicio_comparacion=inicio_prev, fecha_fin_comparacion=fin_prev,
                                           parametros={**intento.parametros, "fecha_fin": fin_efectivo,
                                                       "fecha_inicio_comparacion": inicio_prev, "fecha_fin_comparacion": fin_prev})
+                ventanas = (etiqueta_ventana_fiscal(intento.fecha_inicio, intento.fecha_fin),)
+                if intento.comparacion and intento.fecha_inicio_comparacion and intento.fecha_fin_comparacion:
+                    ventanas += (etiqueta_ventana_fiscal(intento.fecha_inicio_comparacion, intento.fecha_fin_comparacion),)
+                lineas.insert(0, build_metrics_marker({"resultados": {"resumen": [resumen_kpis]}}, ventanas=ventanas))
             estados: list[dict[str, str]] = []
+            estados_vista: dict[str, str] = {}
             fiscal_actual = etiqueta_ejercicios_fiscales(intento.fecha_inicio, intento.fecha_fin)
             fiscal_anterior = etiqueta_ejercicios_fiscales(intento.fecha_inicio_comparacion, intento.fecha_fin_comparacion) if intento.comparacion and intento.fecha_inicio_comparacion and intento.fecha_fin_comparacion else None
             cobertura_actual = cobertura_anterior = False
@@ -1011,6 +1083,7 @@ def process_copilot_chat(
                     # Una consulta fallida deja abortada la transacción en PostgreSQL.
                     db.rollback()
                     estados.append({"Bloque": etiqueta, "Estado": "Error de cálculo"})
+                    estados_vista[dimension or "total"] = "Error de cálculo"
                     detalle = " La serie mensual admite hasta 12 meses en una comparativa o 50 sin comparación." if dimension == "mes" else ""
                     lineas.append(f"### {etiqueta}\n\nNo se pudo calcular este bloque; inténtalo de nuevo. No se ha considerado como cero.{detalle}")
                     continue
@@ -1051,6 +1124,7 @@ def process_copilot_chat(
                     filas = corregidas
                 resultados[dimension or "total"] = filas
                 estados.append({"Bloque": etiqueta, "Estado": "Calculado" if filas else "Sin filas"})
+                estados_vista[dimension or "total"] = estados[-1]["Estado"]
                 if dimension is None:
                     fila = (filas or [{}])[0]
                     inicio_registrado = fecha_corta(fila.get("fecha_minima_actual"))
@@ -1138,6 +1212,9 @@ def process_copilot_chat(
                 "periodo_actual": {"inicio": intento.fecha_inicio.isoformat(), "fin": intento.fecha_fin.isoformat()},
                 "periodo_anterior": {"inicio": intento.fecha_inicio_comparacion.isoformat(), "fin": intento.fecha_fin_comparacion.isoformat()} if intento.comparacion else {},
                 "resultados": resultados,
+                "filtros": intento.parametros,
+                "estados": estados_vista,
+                "aviso": aviso_kpis if resumen_kpis else None,
             }
             return "\n\n".join([*lineas, build_report_artifact_marker(informe)])
         if intento.medida == "resumen_financiero" or (intento.agrupacion == "mes" and intento.comparacion):
@@ -1148,7 +1225,8 @@ def process_copilot_chat(
                 return (
                     "⚠️ **No pude calcular esta comparación con los datos disponibles.**\n\n"
                     "La consulta analítica validada falló antes de generar resultados. No necesitas reformularla "
-                    "con términos técnicos; inténtalo de nuevo y, si persiste, informa al administrador con la hora de la consulta."
+                    "con términos técnicos; inténtalo de nuevo y, si persiste, informa al administrador con la hora de la consulta.\n\n"
+                    + guardar_resultado_simple(intento, [], block="resumen", estado="Error de cálculo")
                 )
             from .analitica_ventas import (
                 construir_grafico_comparacion_mensual,
@@ -1157,6 +1235,15 @@ def process_copilot_chat(
             )
 
             chart_marker = ""
+            if raw_data and intento.comparacion:
+                raw_data = [dict(fila) for fila in raw_data]
+                for fila in raw_data:
+                    for lado in ("actual", "anterior"):
+                        cobertura = f"fecha_maxima_{lado}"
+                        if cobertura in fila and fila[cobertura] is None:
+                            for columna in tuple(fila):
+                                if columna.endswith(f"periodo_{lado}") or columna.startswith("variacion_"):
+                                    fila[columna] = None
             if intento.medida == "resumen_financiero":
                 reply = renderizar_resumen_financiero(
                     (raw_data or [{}])[0],
@@ -1182,8 +1269,12 @@ def process_copilot_chat(
                     intento.fecha_fin,
                     intento.fecha_inicio_comparacion,
                     intento.medida,
+                    fin_anterior=intento.fecha_fin_comparacion,
+                    conservar_ausencias=True,
                 ))
-            export_marker = build_sql_export_marker(sql_query, trusted_query=True, query_params=query_params)
+            if intento.medida == "resumen_financiero" and raw_data and not raw_data[0].get("fecha_maxima_actual") and not raw_data[0].get("fecha_maxima_anterior"):
+                return "No hay registros para el resumen financiero; el total no se interpreta como cero.\n\n" + guardar_resultado_simple(intento, [], block="resumen")
+            export_marker = guardar_resultado_simple(intento, raw_data or [], block="resumen" if intento.medida == "resumen_financiero" else "mes")
             metrics_marker = build_metrics_marker(raw_data, sql_query)
             followups = build_followups_marker(intento)
             return "\n\n".join(parte for parte in (reply, metrics_marker, chart_marker, export_marker, followups) if parte)
@@ -1196,6 +1287,8 @@ def process_copilot_chat(
                 # descomposición aritmética estable. Para otros desgloses se
                 # vuelve a familia en lugar de aplicar un filtro equivocado.
                 dimension_puente = intento.agrupacion if intento.agrupacion in {"familia", "marca", "seccion"} else "familia"
+                if any(k != dimension_puente and not k.startswith("fecha_") for k in intento.parametros):
+                    return "No puedo aplicar todos los filtros al análisis de precio, volumen y mix. Usa solo un filtro de la dimensión que quieras desglosar."
                 bridge = descomponer_variacion(
                     db, empresa_id, (intento.fecha_inicio_comparacion, intento.fecha_fin_comparacion),
                     (intento.fecha_inicio, intento.fecha_fin), dimension_puente,
@@ -1211,16 +1304,21 @@ def process_copilot_chat(
                 )
                 chart_marker = build_chart_marker(construir_grafico_puente_variacion(bridge, dimension_puente))
                 followups = build_followups_marker(intento)
-                return "\n\n".join(parte for parte in (reply, chart_marker, followups) if parte)
+                snapshot = guardar_resultado_simple(intento, bridge, block="puente", medida="ventas_eur",
+                                                     filtros={dimension_puente: intento.parametros[dimension_puente]} if intento.parametros.get(dimension_puente) else {})
+                return "\n\n".join(parte for parte in (reply, chart_marker, followups, snapshot) if parte)
         if any(term in normalized_message for term in ("serie temporal", "tendencia diaria", "evolución diaria", "evolucion diaria")) and intento.fecha_inicio and intento.fecha_fin:
             from .analitica_ventas import construir_grafico_serie_temporal, renderizar_serie_temporal
 
             metric = "mgd" if intento.medida.startswith("mgd") else "unidades" if intento.medida == "ventas_unidades" else "ventas"
-            series = serie_temporal(db, empresa_id, metric, intento.fecha_inicio, intento.fecha_fin)
+            if any(k != "familia" and not k.startswith("fecha_") for k in intento.parametros):
+                return "No puedo aplicar todos los filtros a la serie diaria. Esta vista admite filtrar por familia de producto."
+            series = serie_temporal(db, empresa_id, metric, intento.fecha_inicio, intento.fecha_fin, family=intento.parametros.get("familia"))
             reply = renderizar_serie_temporal(series, metric, intento.fecha_inicio, intento.fecha_fin)
             chart_marker = build_chart_marker(construir_grafico_serie_temporal(series, metric))
             followups = build_followups_marker(intento)
-            return "\n\n".join(parte for parte in (reply, chart_marker, followups) if parte)
+            snapshot = guardar_resultado_simple(intento, series, block="tendencia", ultimo_dato=series[-1].get("fecha") if series else None)
+            return "\n\n".join(parte for parte in (reply, chart_marker, followups, snapshot) if parte)
         if intento.tipo == "inventario" or intento.medida in {
             "matriz_productos",
             "productos_alerta",
@@ -1241,7 +1339,8 @@ def process_copilot_chat(
                 return (
                     "Todavía no hay datos reales de inventario cargados. "
                     "Puedo analizar ventas, unidades, MG, MGD y clasificación ABC; "
-                    "XYZ, stock, cobertura y alertas se activarán cuando cargues el inventario."
+                    "XYZ, stock, cobertura y alertas se activarán cuando cargues el inventario.\n\n"
+                    + guardar_resultado_simple(intento, [], estado="Sin datos de inventario")
                 )
         from .analitica_ventas import crear_plan_analitico_ventas, es_pregunta_gerencial
 
@@ -1306,11 +1405,13 @@ def process_copilot_chat(
                     dossier["resultados"][consulta.nombre] = datos
                 if not dossier["resultados"]:
                     marker = build_metrics_marker({"resultados": {"resumen": [{}]}})
-                    return f"{marker}\n\nNo pude calcular el resumen general ni los desgloses. No se ha considerado que las ventas sean cero; inténtalo de nuevo."
+                    return f"{marker}\n\nNo pude calcular el resumen general ni los desgloses. No se ha considerado que las ventas sean cero; inténtalo de nuevo.\n\n" + build_report_artifact_marker(
+                        {**dossier, "medida": intento.medida, "estados": {key: "Error de cálculo" for key in bloques_fallidos}})
                 if dossier["resultados"]:
                     if "resumen" in bloques_fallidos or not dossier["resultados"].get("resumen"):
                         marker = build_metrics_marker({"resultados": {"resumen": [{}]}})
-                        return f"{marker}\n\nNo pude calcular el resumen general. No se ha considerado que las ventas sean cero; inténtalo de nuevo."
+                        return f"{marker}\n\nNo pude calcular el resumen general. No se ha considerado que las ventas sean cero; inténtalo de nuevo.\n\n" + build_report_artifact_marker(
+                            {**dossier, "medida": intento.medida, "resultados": {}, "estados": {"resumen": "Error de cálculo"}})
                     resumen_filas = dossier["resultados"].get("resumen") or []
                     resumen = resumen_filas[0] if resumen_filas else {}
                     clientes_filas = dossier["resultados"].get("clientes_activos") or []
@@ -1334,7 +1435,11 @@ def process_copilot_chat(
                     comparacion_verificada = fechas_equivalentes and (resumen.get("ventas_periodo_anterior") or 0) > 0
                     resumen["comparacion_verificada"] = comparacion_verificada
                     resumen["sin_registros_actuales"] = not bool(inicio_real and fin_real)
-                    marker = build_metrics_marker(dossier)
+                    actual_label, anterior_label = etiquetas_comparacion_fiscal(*plan_analitico.periodo_actual, *plan_analitico.periodo_anterior)
+                    marker = build_metrics_marker(dossier, ventanas=(
+                        etiqueta_ventana_fiscal(*plan_analitico.periodo_actual),
+                        etiqueta_ventana_fiscal(*plan_analitico.periodo_anterior),
+                    ))
                     fechas = (
                         f"**Período solicitado:** {plan_analitico.periodo_actual[0]:%d-%m-%Y} – {plan_analitico.periodo_actual[1]:%d-%m-%Y}. "
                         + (f"**Último día con registros en el período:** {fin_real:%d-%m-%Y}. " if fin_real else "**Último día con registros:** no disponible en el período. ")
@@ -1389,7 +1494,10 @@ def process_copilot_chat(
                         {"Bloque": nombre, "Estado": "Error de cálculo"} for nombre in bloques_fallidos
                     ] + [{"Bloque": "Comparación", "Estado": "Verificada por extremos" if comparacion_verificada else "No verificable"}]
                     seguimiento = build_dynamic_followups_marker(dossier) if comparacion_verificada else ""
-                    informe = build_report_artifact_marker(dossier)
+                    informe = build_report_artifact_marker({**dossier, "medida": intento.medida, "filtros": intento.parametros,
+                        "ultimo_dato": fin_real, "aviso": aviso,
+                        "estados": {**{key: "Error de cálculo" for key in bloques_fallidos},
+                                    **({"comparacion": "No verificable"} if not comparacion_verificada else {})}})
                     logger.info(
                         "[AUDIT ANALITICA] empresa_id=%s modelo=%s bloques_ok=%s bloques_fallidos=%s latencia_ms=%s",
                         empresa_id,
@@ -1415,7 +1523,8 @@ def process_copilot_chat(
                         if not filas_tabla:
                             tablas.append(f"### {titulo}\n\nSin registros para los períodos consultados.")
                             continue
-                        lineas_tabla = [f"### {titulo}", "| Elemento | Actual | Comparable | Diferencia | Variación |", "| --- | ---: | ---: | ---: | ---: |"]
+                        dimension_label = {"clientes_comparativa": "Cliente", "impulsores_seccion": "Sección", "top_productos": "Producto"}[clave]
+                        lineas_tabla = [f"### {titulo}", f"| {dimension_label} | {actual_label} | {anterior_label} | Diferencia | Variación |", "| --- | ---: | ---: | ---: | ---: |"]
                         for fila in filas_tabla:
                             nombre = str(fila.get(campo) or "Sin identificar").replace("|", "\\|")
                             if campo == "sku":
@@ -1431,6 +1540,9 @@ def process_copilot_chat(
 
         sql_query, query_params = crear_consulta_semantica(intento)
         raw_data, error = execute_sql(db, sql_query, empresa_id, query_params, trusted_query=True)
+        nombres_periodos = etiquetas_comparacion_fiscal(
+            intento.fecha_inicio, intento.fecha_fin, intento.fecha_inicio_comparacion, intento.fecha_fin_comparacion
+        ) if intento.comparacion and intento.fecha_inicio_comparacion and intento.fecha_fin_comparacion else ("Período actual", "Período comparable")
         if (
             not error
             and intento.tipo in {"ventas", "rentabilidad"}
@@ -1455,8 +1567,9 @@ def process_copilot_chat(
                 intento.medida,
                 intento.agrupacion,
                 intento.comparacion,
+                nombres_periodos,
             ))
-            export_marker = build_sql_export_marker(sql_query, trusted_query=True, query_params=query_params)
+            export_marker = guardar_resultado_simple(intento, filas_desglose, block=intento.agrupacion)
             followups = build_followups_marker(intento)
             return "\n\n".join(parte for parte in (reply, chart_marker, export_marker, followups) if parte)
         if not error and intento.agrupacion == "sku":
@@ -1476,17 +1589,20 @@ def process_copilot_chat(
                 filas_ranking,
                 intento.medida,
                 intento.comparacion,
+                nombres_periodos,
             ))
-            export_marker = build_sql_export_marker(sql_query, trusted_query=True, query_params=query_params)
+            export_marker = guardar_resultado_simple(intento, filas_ranking, block="sku")
             followups = build_followups_marker(intento)
             return "\n\n".join(parte for parte in (reply, chart_marker, export_marker, followups) if parte)
         if not error and intento.agrupacion == "mes" and not intento.comparacion:
             from .analitica_ventas import renderizar_resumen_mensual
 
             reply = renderizar_resumen_mensual(raw_data or [])
-            export_marker = build_sql_export_marker(sql_query, trusted_query=True, query_params=query_params)
+            export_marker = guardar_resultado_simple(intento, raw_data or [], block="mes")
             followups = build_followups_marker(intento)
             return "\n\n".join(parte for parte in (reply, export_marker, followups) if parte)
+        if not error and (not raw_data or (len(raw_data) == 1 and raw_data[0].get("productos") == 0 and not intento.agrupacion)):
+            return "No encontré registros para los filtros solicitados. No se ha interpretado como cero.\n\n" + guardar_resultado_simple(intento, [])
         reply = interpret_results(
             history,
             sql_query,
@@ -1499,6 +1615,11 @@ def process_copilot_chat(
             usage_context=usage_context,
         )
         followups = build_followups_marker(intento) if not error else ""
+        if not error and raw_data:
+            reply = re.sub(r"<!-- sql_export: [^\n]* -->", "", reply).strip()
+            reply += "\n\n" + guardar_resultado_simple(intento, raw_data, block=intento.agrupacion or "datos")
+        elif error:
+            reply += "\n\n" + guardar_resultado_simple(intento, [], block=intento.agrupacion or "datos", estado="Error de cálculo")
         return f"{reply}\n\n{followups}" if followups else reply
 
     return """No he podido identificar todavía una consulta analítica verificable para esa petición.

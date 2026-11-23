@@ -164,8 +164,12 @@
     @apply pl-1 marker:text-brand-blue dark:marker:text-brand-cyan;
   }
 
+  .copilot-apple .copilot-table-scroll {
+    @apply my-5 max-w-full overflow-x-auto rounded-[16px] border border-slate-200 bg-white focus-visible:outline-2 focus-visible:outline-brand-blue dark:border-slate-700 dark:bg-slate-900/60 dark:focus-visible:outline-brand-cyan;
+  }
+
   .copilot-apple .copilot-markdown table {
-    @apply my-5 block w-full overflow-x-auto rounded-[16px] border border-slate-200 bg-white text-left text-[13px] dark:border-slate-700 dark:bg-slate-900/60;
+    @apply w-full text-left text-[13px];
     border-collapse: separate;
     border-spacing: 0;
   }
@@ -183,8 +187,9 @@
     @apply font-semibold;
   }
 
-  .copilot-apple .copilot-markdown td:nth-child(2) {
-    @apply min-w-64 max-w-96 whitespace-normal;
+  .copilot-apple .copilot-markdown th:first-child,
+  .copilot-apple .copilot-markdown td:first-child {
+    @apply min-w-36 max-w-96 whitespace-normal;
   }
 
   .copilot-apple .copilot-markdown tbody tr:last-child td {

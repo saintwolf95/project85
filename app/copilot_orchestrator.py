@@ -1171,6 +1171,7 @@ def crear_consulta_semantica(intento: IntentoSemantico) -> tuple[str, dict[str, 
                            {anterior_sql} AS periodo_anterior,
                            {variacion_sql} AS variacion_absoluta,
                            {variacion_pct_sql} AS variacion_pct,
+                           MAX(CASE WHEN vh.fecha_venta BETWEEN :fecha_inicio AND :fecha_fin THEN vh.fecha_venta END) AS fecha_maxima_actual,
                            COUNT(DISTINCT CASE WHEN vh.fecha_venta BETWEEN :fecha_inicio AND :fecha_fin THEN vh.producto_id END) AS productos
                     FROM ventas_historicas vh
                     JOIN productos p ON p.id = vh.producto_id
@@ -1193,6 +1194,7 @@ def crear_consulta_semantica(intento: IntentoSemantico) -> tuple[str, dict[str, 
                            COALESCE(SUM(vh.margen_destino_eur), 0) AS mgd_eur,
                            CASE WHEN COALESCE(SUM(vh.ingreso_total), 0) = 0 THEN 0
                                 ELSE COALESCE(SUM(vh.margen_bruto_eur), 0) / NULLIF(SUM(vh.ingreso_total), 0) * 100 END AS margen_pct,
+                           MAX(vh.fecha_venta) AS fecha_maxima_actual,
                            COUNT(DISTINCT vh.producto_id) AS productos
                     FROM ventas_historicas vh
                     JOIN productos p ON p.id = vh.producto_id
@@ -1237,6 +1239,7 @@ def crear_consulta_semantica(intento: IntentoSemantico) -> tuple[str, dict[str, 
                 sql = f"""{prefijo_abc}
                     SELECT {agrupacion} AS agrupacion,
                            {columnas_comparacion},
+                           MAX(CASE WHEN vh.fecha_venta BETWEEN :fecha_inicio AND :fecha_fin THEN vh.fecha_venta END) AS fecha_maxima_actual,
                            {productos_actuales} AS productos{columna_clientes}
                     FROM ventas_historicas vh
                     JOIN productos p ON p.id = vh.producto_id
@@ -1271,6 +1274,7 @@ def crear_consulta_semantica(intento: IntentoSemantico) -> tuple[str, dict[str, 
             sql = f"""{prefijo_abc}
                 SELECT {agrupacion} AS agrupacion,
                        {expresion_agregada} AS {alias_agregado},
+                       MAX(vh.fecha_venta) AS fecha_maxima_actual,
                        COUNT(DISTINCT vh.producto_id) AS productos{columna_clientes}
                 FROM ventas_historicas vh
                 JOIN productos p ON p.id = vh.producto_id
@@ -1324,6 +1328,7 @@ def crear_consulta_semantica(intento: IntentoSemantico) -> tuple[str, dict[str, 
         else:
             columnas = f"COALESCE(SUM({expresion}), 0) AS {alias}"
             periodo_sql = "ih.fecha_inventario BETWEEN :fecha_inicio AND :fecha_fin"
+        columnas += ", MAX(CASE WHEN ih.fecha_inventario BETWEEN :fecha_inicio AND :fecha_fin THEN ih.fecha_inventario END) AS fecha_maxima_actual"
         if agrupacion:
             sql = f"""
                 SELECT {agrupacion} AS agrupacion, {columnas}, COUNT(DISTINCT p.id) AS productos

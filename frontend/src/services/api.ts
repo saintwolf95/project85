@@ -482,6 +482,44 @@ export interface CopilotMessage {
   role: 'user' | 'assistant';
   content: string;
   creado_en: string;
+  request_id?: string;
+  pending_turn?: CopilotPendingTurn;
+  resultado?: CopilotResultView;
+}
+
+export type CopilotCell = string | number | boolean | null;
+export interface CopilotResultBlock {
+  clave: string;
+  titulo: string;
+  estado: 'calculado' | 'sin_datos' | 'error' | 'no_disponible';
+  detalle: string | null;
+  columnas: { clave: string; etiqueta: string; unidad: string }[];
+  filas: CopilotCell[][];
+  limitado: boolean;
+  periodo_actual?: { etiqueta: string } | null;
+  periodo_anterior?: { etiqueta: string } | null;
+}
+export interface CopilotResultView {
+  version: 1;
+  metrica: string;
+  unidad: string;
+  periodo_actual: { inicio: string; fin: string; etiqueta: string } | null;
+  periodo_anterior: { inicio: string; fin: string; etiqueta: string } | null;
+  ultimo_dato: string | null;
+  filtros: { nombre: string; valor: CopilotCell }[];
+  bloques: CopilotResultBlock[];
+  aviso: string | null;
+  actualizable?: boolean;
+  indicadores?: unknown;
+  tarjetas?: { clave: string; etiqueta: string; unidad: string; valor: number | null }[];
+  grafico?: unknown;
+}
+
+export interface CopilotPendingTurn {
+  request_id: string;
+  model_preference: 'luna' | 'terra' | 'sol' | 'fast' | 'thinking' | 'ultra_thinking';
+  libreria_doc_ids: number[];
+  refresh_message_id?: number;
 }
 
 export interface CopilotCapabilities {
@@ -506,7 +544,7 @@ export const createCopilotChat = async (): Promise<CopilotChat> => {
 };
 
 export const getCopilotChatHistory = async (chatId: number): Promise<CopilotMessage[]> => {
-  const response = await api.get(`/copilot/chats/${chatId}`);
+  const response = await api.get(`/copilot/chats/${chatId}`, { params: { structured: true } });
   return response.data;
 };
 

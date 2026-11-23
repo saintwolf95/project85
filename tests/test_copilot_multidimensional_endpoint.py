@@ -65,6 +65,7 @@ class CopilotMultidimensionalEndpointTests(unittest.TestCase):
         self.assertEqual(payload["data"]["ventas_eur"], 40)
         self.assertEqual(payload["data"]["clientes_activos"], 1)
         self.assertIsNone(payload["data"]["variacion_ventas_pct"])
+        self.assertEqual(payload["ventanas"], ["FY2026 · 01-05-2026 a 10-05-2026", "FY2025 · 01-05-2025 a 10-05-2025"])
         with factory() as session:
             self.assertEqual(session.query(models.CopilotMessage).count(), 2)
             self.assertEqual(session.get(models.CopilotMessage, response.json()["message_id"]).contenido, reply)

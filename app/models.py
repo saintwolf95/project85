@@ -151,6 +151,7 @@ class CopilotChat(Base):
 
     usuario = relationship("Usuario")
     mensajes = relationship("CopilotMessage", back_populates="chat", cascade="all, delete-orphan")
+    turnos = relationship("CopilotTurn", cascade="all, delete-orphan")
 
 class CopilotMessage(Base):
     __tablename__ = "copilot_messages"
@@ -160,6 +161,17 @@ class CopilotMessage(Base):
     contenido = Column(String, nullable=False)
     creado_en = Column(DateTime, default=datetime.utcnow)
     chat = relationship("CopilotChat", back_populates="mensajes")
+
+class CopilotTurn(Base):
+    __tablename__ = "copilot_turns"
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), primary_key=True)
+    request_id = Column(String(36), primary_key=True)
+    chat_id = Column(Integer, ForeignKey("copilot_chats.id", ondelete="CASCADE"), nullable=False, index=True)
+    pregunta_id = Column(Integer, ForeignKey("copilot_messages.id", ondelete="CASCADE"), nullable=False)
+    respuesta_id = Column(Integer, ForeignKey("copilot_messages.id", ondelete="CASCADE"))
+    opciones = Column(Text, nullable=False)
+    pregunta = relationship("CopilotMessage", foreign_keys=[pregunta_id])
+    respuesta = relationship("CopilotMessage", foreign_keys=[respuesta_id])
 
 class ProductoMetricas(Base):
     __tablename__ = "producto_metricas"

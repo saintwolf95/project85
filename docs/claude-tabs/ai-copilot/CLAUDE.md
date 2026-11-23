@@ -9,6 +9,19 @@
 
 Hereda las normas de `CLAUDE.md` de la raíz, especialmente el versionado obligatorio.
 
+## v2.15 · Mejoras A y B
+
+- Los informes abren por el resumen. Las tarjetas de resultados incluyen las fechas efectivas y el ejercicio fiscal (empieza en mayo). Los períodos del mismo ejercicio se distinguen por sus fechas en tablas y gráficos principales. En escritorio se puede plegar el historial; en móvil las tablas se desplazan en su propio recuadro.
+- Los borradores se conservan por conversación mientras la pestaña sigue abierta. Si falla un envío, la pregunta permanece visible y se puede editar como copia o reintentar sin crear otra pregunta. Volver a ejecutar una consulta completada sí crea una consulta nueva. El indicador solo anuncia que está esperando una respuesta, sin simular etapas.
+- `POST /copilot/chat` admite `request_id` (UUID). El servidor guarda una única pregunta por usuario y solicitud, y devuelve su respuesta guardada si ya existe. Un turno sin respuesta se puede recuperar desde el historial. `copilot_turns` se crea de forma aditiva al iniciar el backend con la conexión de la aplicación; no requiere permisos nuevos en `DATABASE_RO_URL`. Desplegar el backend antes que el frontend para activar la protección frente a duplicados.
+
+## C · Resultado analítico guardado
+
+- Las respuestas analíticas nuevas incluyen un resultado versionado y firmado: métrica, unidades, filtros aplicados, ventanas fiscales, último dato observado cuando lo devuelve la consulta, estados por bloque, indicadores y series del gráfico. El texto explicativo se conserva aparte y no es la fuente de las tablas o los archivos.
+- Excel, PDF y CSV se construyen desde ese resultado, sin volver a ejecutar la consulta. Excel conserva las celdas numéricas; PDF muestra euros sin decimales; CSV tiene una fila por campo de cada registro y conserva el bloque, la unidad y el estado. El historial antiguo sigue leyéndose; si un mensaje previo conserva solo SQL, la interfaz avisa de que su descarga histórica consulta la base actual.
+- `POST /copilot/chat` con `refresh_message_id` reutiliza la pregunta original, su contexto analítico anterior y su configuración, recalcula con los datos actuales y guarda una respuesta nueva. Mantiene la protección por usuario/conversación y `request_id`; no sobrescribe el resultado anterior. `structured=true` expone únicamente la vista pública, sin el contenido de las marcas firmadas.
+- En la auditoría A–C se unificó la selección de tarjetas para pantalla y archivos (incluida la variación y sus unidades). Se aceptan series e indicadores autenticados por el servidor. Los reintentos usan el contexto analítico del primer envío y no sustituyen el de un turno posterior completado. La lectura del chat no depende de la disponibilidad del contexto global ni de las sugerencias de inventario.
+
 ## Actualización v2.01 — perfiles Luna, Terra y Sol
 
 - El selector presenta tres perfiles con nombres y objetivos explícitos: **Luna** (`gpt-5.6-luna`, razonamiento `none`) para consultas frecuentes; **Terra** (`gpt-5.6-terra`, `medium`) para análisis equilibrado y predeterminado; y **Sol** (`gpt-5.6-sol`, `high`) para análisis complejos.

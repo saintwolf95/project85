@@ -8,11 +8,13 @@ from sqlalchemy import create_engine, text
 from app.analitica_ventas import (
     crear_plan_analitico_ventas,
     crear_acciones_seguimiento,
+    construir_grafico_comparacion_mensual,
     construir_grafico_puente_variacion,
     construir_grafico_serie_temporal,
     rango_clasificacion_abc,
     renderizar_respuesta_analitica,
     renderizar_puente_variacion,
+    renderizar_ranking_sku,
     renderizar_serie_temporal,
     renderizar_resumen_mensual,
     respuesta_analitica_cumple_contrato,
@@ -20,16 +22,54 @@ from app.analitica_ventas import (
 )
 from app.copilot_orchestrator import IntentoSemantico, analizar_intencion, crear_consulta_semantica, resolver_periodo_anterior
 from app.copilot_service import (
+    build_chart_marker,
     build_followups_marker,
     build_metrics_marker,
     build_report_artifact_marker,
     build_sql_export_marker,
     extract_signed_report_artifact,
     extract_signed_sql_export,
+    extract_signed_visuals,
 )
+from app.copilot_evidence import bloques_exportables, tarjetas_visibles
 
 
 class AnaliticaVentasTests(unittest.TestCase):
+    def test_tarjetas_y_archivo_conservan_mismas_unidades_y_nulos(self):
+        vista = {"unidad": "eur", "bloques": [], "indicadores": {"formato": "eur", "tipo": "ejecutivo", "data": {
+            "registros_actuales": 31, "ventas_eur": 0, "variacion_ventas_pct": -26.32, "clientes_activos": 9,
+            "margen_eur": None, "variacion_pp": 2.25,
+        }}}
+        cards = tarjetas_visibles(vista)
+        self.assertEqual([(c["valor"], c["unidad"]) for c in cards], [(0, "eur"), (-26.32, "porcentaje"), (9, "unidades"), (None, "eur"), (2.25, "pp")])
+        detail = bloques_exportables(vista)[0]
+        self.assertEqual(detail["filas"][0], [card["valor"] for card in cards])
+        self.assertEqual([column["unidad"] for column in detail["columnas"]], [card["unidad"] for card in cards])
+
+    def test_la_vista_no_incorpora_indicadores_o_graficos_sin_firma(self):
+        canonical = build_chart_marker({"type": "bar", "data": [{"valor": 10}]})
+        unsigned = canonical.splitlines()[0]
+        self.assertEqual(extract_signed_visuals(unsigned), {})
+        self.assertEqual(extract_signed_visuals(canonical[:-5] + "999 -->"), {})
+        self.assertEqual(extract_signed_visuals(canonical)["grafico"]["data"], [{"valor": 10}])
+
+    def test_serie_de_grafico_simple_se_exporta_y_respeta_ausencias(self):
+        vista = {"unidad": "eur", "bloques": [], "grafico": {"title": "Ventas", "xKey": "mes", "yKey": "valor",
+                 "data": [{"mes": "Mayo", "valor": 0}, {"mes": "Junio", "valor": None}]}}
+        bloque = bloques_exportables(vista)[0]
+        self.assertEqual(bloque["filas"], [["Mayo", 0], ["Junio", None]])
+        self.assertEqual(bloque["columnas"][1]["unidad"], "eur")
+
+    def test_comparacion_dentro_del_mismo_fy_identifica_cada_ventana(self):
+        inicio, fin = date(2027, 4, 1), date(2027, 4, 24)
+        anterior_inicio, anterior_fin = date(2027, 3, 1), date(2027, 3, 24)
+        fila = {"referencia": "A", "producto": "Producto A", "periodo_actual": 200, "periodo_anterior": 150}
+        tabla = renderizar_ranking_sku([fila], "ventas_eur", inicio, fin, True, anterior_inicio, anterior_fin)
+        grafico = construir_grafico_comparacion_mensual([], inicio, fin, anterior_inicio, "ventas_eur", fin_anterior=anterior_fin)
+        labels = ["FY2026 · 01/04–24/04", "FY2026 · 01/03–24/03"]
+        self.assertIn(" | ".join(labels), tabla)
+        self.assertEqual([serie["label"] for serie in grafico["series"]], labels)
+
     def test_serie_temporal_tiene_grafico_y_cobertura_deterministas(self):
         filas = [
             {"fecha": "2026-08-01", "valor": 100},
@@ -245,8 +285,7 @@ class AnaliticaVentasTests(unittest.TestCase):
         self.assertTrue(respuesta_analitica_es_verificable(respuesta, dossier))
 
         marker = build_metrics_marker(dossier)
-        payload = marker.removeprefix("<!-- copilot_metrics: ").removesuffix(" -->")
-        metricas = json.loads(base64.b64decode(payload))["data"]
+        metricas = extract_signed_visuals(marker)["indicadores"]["data"]
         self.assertEqual(metricas["ventas_eur"], 947600)
         self.assertEqual(metricas["variacion_ventas_pct"], -5.24)
 

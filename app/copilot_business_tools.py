@@ -61,7 +61,7 @@ def descomponer_variacion(db: Session, empresa_id: int, periodo_a: tuple[date, d
         SELECT COALESCE({column}, 'Sin dato') entidad, COALESCE(c.nombre, 'Cliente sin identificar') cliente,
           SUM(CASE WHEN v.fecha_venta BETWEEN :a_start AND :a_end THEN v.ingreso_total ELSE 0 END) ventas_a,
           SUM(CASE WHEN v.fecha_venta BETWEEN :b_start AND :b_end THEN v.ingreso_total ELSE 0 END) ventas_b
-        FROM ventas_historicas v JOIN productos p ON p.id=v.producto_id LEFT JOIN clientes c ON c.id=v.cliente_id
+        FROM ventas_historicas v JOIN productos p ON p.id=v.producto_id LEFT JOIN clientes c ON c.id=v.cliente_id AND c.empresa_id=p.empresa_id
         WHERE p.empresa_id=:empresa_id AND v.fecha_venta BETWEEN :a_start AND :b_end {filter_sql}
         GROUP BY COALESCE({column}, 'Sin dato'), COALESCE(c.nombre, 'Cliente sin identificar')
     """), params).mappings().all()

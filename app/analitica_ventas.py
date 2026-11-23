@@ -13,6 +13,25 @@ from typing import Any
 from .semantic_metrics import CORTE_PRINCIPAL, CORTE_SECUNDARIO, DIAS_CLASIFICACION_ABC
 
 
+def etiqueta_ejercicios_fiscales(inicio: date, fin: date) -> str:
+    """El ejercicio se nombra por su año de inicio (1 de mayo)."""
+    primero = inicio.year if inicio.month >= 5 else inicio.year - 1
+    ultimo = fin.year if fin.month >= 5 else fin.year - 1
+    return f"FY{primero}" if primero == ultimo else f"FY{primero}–FY{ultimo}"
+
+
+def etiqueta_ventana_fiscal(inicio: date, fin: date) -> str:
+    return f"{etiqueta_ejercicios_fiscales(inicio, fin)} · {inicio:%d-%m-%Y} a {fin:%d-%m-%Y}"
+
+
+def etiquetas_comparacion_fiscal(inicio: date, fin: date, inicio_anterior: date, fin_anterior: date) -> tuple[str, str]:
+    actual = etiqueta_ejercicios_fiscales(inicio, fin)
+    anterior = etiqueta_ejercicios_fiscales(inicio_anterior, fin_anterior)
+    if actual == anterior:
+        return (f"{actual} · {inicio:%d/%m}–{fin:%d/%m}", f"{anterior} · {inicio_anterior:%d/%m}–{fin_anterior:%d/%m}")
+    return actual, anterior
+
+
 METRICAS_VENTAS = {
     "ventas_eur": {
         "expresion": "vh.ingreso_total",
@@ -522,6 +541,9 @@ def construir_grafico_comparacion_mensual(
     fin_actual: date,
     inicio_anterior: date,
     medida: str,
+    *,
+    fin_anterior: date | None = None,
+    conservar_ausencias: bool = False,
 ) -> dict[str, Any]:
     """Crea la serie visual desde la misma consulta que alimenta la tabla.
 
@@ -538,8 +560,13 @@ def construir_grafico_comparacion_mensual(
         "mgd_eur": "MGD",
         "mgd_pct": "MGD %",
     }.get(medida, medida.replace("_", " ").capitalize())
-    actual_nombre = f"FY{inicio_actual.year}"
-    anterior_nombre = f"FY{inicio_anterior.year}"
+    actual_nombre, anterior_nombre = etiquetas_comparacion_fiscal(
+        inicio_actual, fin_actual, inicio_anterior, fin_anterior or (inicio_anterior + (fin_actual - inicio_actual))
+    )
+    def valor_mes(mes: date, lado: str) -> float | None:
+        fila = por_mes.get(f"{mes.month:02d}", {})
+        valor = fila.get(f"periodo_{lado}")
+        return None if conservar_ausencias and valor is None else _numero(valor)
     return {
         "type": "bar",
         "title": f"{etiqueta} mensual · {actual_nombre} vs {anterior_nombre}",
@@ -552,8 +579,8 @@ def construir_grafico_comparacion_mensual(
         "data": [
             {
                 "mes": MESES_RESPUESTA[mes.month - 1].capitalize(),
-                "actual": _numero(por_mes.get(f"{mes.month:02d}", {}).get("periodo_actual")),
-                "anterior": _numero(por_mes.get(f"{mes.month:02d}", {}).get("periodo_anterior")),
+                "actual": valor_mes(mes, "actual"),
+                "anterior": valor_mes(mes, "anterior"),
             }
             for mes in _iterar_meses(inicio_actual, fin_actual)
         ],
@@ -575,6 +602,7 @@ def construir_grafico_ranking_sku(
     filas: list[dict[str, Any]],
     medida: str,
     comparacion: bool,
+    nombres_periodos: tuple[str, str] = ("Período actual", "Período comparable"),
 ) -> dict[str, Any]:
     """Serie compacta de ranking basada en las filas ya ordenadas por SQL."""
     etiqueta = _etiqueta_medida(medida)
@@ -590,13 +618,13 @@ def construir_grafico_ranking_sku(
         })
     return {
         "type": "bar",
-        "title": f"Ranking de referencias · {etiqueta}",
+        "title": f"Ranking de productos · {etiqueta}",
         "xKey": "referencia",
         "format": formato,
         "series": (
             [
-                {"key": "actual", "label": "Período actual", "color": "#0071e3"},
-                {"key": "anterior", "label": "Período comparable", "color": "#a7c7ed"},
+                {"key": "actual", "label": nombres_periodos[0], "color": "#0071e3"},
+                {"key": "anterior", "label": nombres_periodos[1], "color": "#a7c7ed"},
             ]
             if comparacion else [{"key": "actual", "label": etiqueta, "color": "#0071e3"}]
         ),
@@ -617,18 +645,19 @@ def renderizar_ranking_sku(
     etiqueta = _etiqueta_medida(medida)
     if not filas:
         return (
-            f"**Ranking de referencias · {etiqueta}**\n\n"
-            f"No hay referencias con datos entre **{inicio:%d-%m-%Y}** y **{fin:%d-%m-%Y}**."
+            f"**Ranking de productos · {etiqueta}**\n\n"
+            f"No hay productos con datos para **{etiqueta_ventana_fiscal(inicio, fin)}**."
         )
     lineas = [
-        f"**Ranking de referencias · {etiqueta}**",
-        f"Período: **{inicio:%d-%m-%Y} – {fin:%d-%m-%Y}**" + (
-            f" · comparable: **{inicio_anterior:%d-%m-%Y} – {fin_anterior:%d-%m-%Y}**." if comparacion and inicio_anterior and fin_anterior else "."
+        f"**Ranking de productos · {etiqueta}**",
+        f"Período: **{etiqueta_ventana_fiscal(inicio, fin)}**" + (
+            f" frente a **{etiqueta_ventana_fiscal(inicio_anterior, fin_anterior)}**." if comparacion and inicio_anterior and fin_anterior else "."
         ),
     ]
     if comparacion:
+        actual_nombre, anterior_nombre = etiquetas_comparacion_fiscal(inicio, fin, inicio_anterior, fin_anterior) if inicio_anterior and fin_anterior else ("Actual", "Comparable")
         lineas.extend((
-            "| Referencia | Producto | Familia | Actual | Comparable | Variación | Variación % |",
+            f"| Código de producto | Producto | Familia | {actual_nombre} | {anterior_nombre} | Variación | Variación % |",
             "| --- | --- | --- | ---: | ---: | ---: | ---: |",
         ))
         for fila in filas:
@@ -644,15 +673,15 @@ def renderizar_ranking_sku(
             )
     else:
         if medida == "ventas_unidades":
-            lineas.extend(("| Referencia | Producto | Familia | Unidades | Ventas | MG | MGD |", "| --- | --- | --- | ---: | ---: | ---: | ---: |"))
+            lineas.extend(("| Código de producto | Producto | Familia | Unidades | Ventas | MG | MGD |", "| --- | --- | --- | ---: | ---: | ---: | ---: |"))
         else:
-            lineas.extend(("| Referencia | Producto | Familia | Ventas | MG | MGD | MG % |", "| --- | --- | --- | ---: | ---: | ---: | ---: |"))
+            lineas.extend(("| Código de producto | Producto | Familia | Ventas | MG | MGD | MG % |", "| --- | --- | --- | ---: | ---: | ---: | ---: |"))
         for fila in filas:
             if medida == "ventas_unidades":
                 lineas.append(f"| {fila.get('referencia') or 'Sin referencia'} | {fila.get('producto') or 'Sin nombre'} | {fila.get('familia') or 'Sin familia'} | {_entero(fila.get('ventas_unidades'))} | {_eur(fila.get('ventas_eur'))} | {_eur(fila.get('margen_eur'))} | {_eur(fila.get('mgd_eur'))} |")
             else:
                 lineas.append(f"| {fila.get('referencia') or 'Sin referencia'} | {fila.get('producto') or 'Sin nombre'} | {fila.get('familia') or 'Sin familia'} | {_eur(fila.get('ventas_eur'))} | {_eur(fila.get('margen_eur'))} | {_eur(fila.get('mgd_eur'))} | {_porcentaje(fila.get('margen_pct'))} |")
-    lineas.append(f"\n- **Referencias mostradas:** {len(filas)} · ordenadas por **{etiqueta.lower()}**.")
+    lineas.append(f"\n- **Productos mostrados:** {len(filas)} · ordenados por **{etiqueta.lower()}**.")
     return "\n".join(lineas)
 
 
@@ -692,6 +721,7 @@ def construir_grafico_desglose(
     medida: str,
     agrupacion: str | None,
     comparacion: bool,
+    nombres_periodos: tuple[str, str] = ("Período actual", "Período comparable"),
 ) -> dict[str, Any]:
     """Serie de los doce segmentos de mayor impacto para una vista legible."""
     etiqueta = _etiqueta_medida(medida)
@@ -715,8 +745,8 @@ def construir_grafico_desglose(
         "format": "unidades" if medida == "ventas_unidades" else "porcentaje" if medida.endswith("_pct") else "eur",
         "series": (
             [
-                {"key": "actual", "label": "Período actual", "color": "#0071e3"},
-                {"key": "anterior", "label": "Período comparable", "color": "#a7c7ed"},
+                {"key": "actual", "label": nombres_periodos[0], "color": "#0071e3"},
+                {"key": "anterior", "label": nombres_periodos[1], "color": "#a7c7ed"},
             ]
             if comparacion else [{"key": "actual", "label": etiqueta, "color": "#0071e3"}]
         ),
@@ -754,14 +784,15 @@ def renderizar_desglose_agrupado(
         )
     lineas = [
         f"**{etiqueta} por {dimension.lower()}**",
-        f"Período: **{inicio:%d-%m-%Y} – {fin:%d-%m-%Y}**" + (
-            f" · comparable: **{inicio_anterior:%d-%m-%Y} – {fin_anterior:%d-%m-%Y}**." if comparacion and inicio_anterior and fin_anterior else "."
+        f"Período: **{etiqueta_ventana_fiscal(inicio, fin)}**" + (
+            f" frente a **{etiqueta_ventana_fiscal(inicio_anterior, fin_anterior)}**." if comparacion and inicio_anterior and fin_anterior else "."
         ),
     ]
     formato = _entero if medida == "ventas_unidades" else _porcentaje if medida.endswith("_pct") else _eur
     if comparacion:
+        actual_nombre, anterior_nombre = etiquetas_comparacion_fiscal(inicio, fin, inicio_anterior, fin_anterior) if inicio_anterior and fin_anterior else ("Actual", "Comparable")
         lineas.extend((
-            f"| {dimension} | Actual | Comparable | {'Variación p.p.' if medida.endswith('_pct') else 'Variación'} | Variación % | Productos |",
+            f"| {dimension} | {actual_nombre} | {anterior_nombre} | {'Variación p.p.' if medida.endswith('_pct') else 'Variación'} | Variación % | Productos |",
             "| --- | ---: | ---: | ---: | ---: | ---: |",
         ))
         for fila in visibles:
@@ -980,8 +1011,7 @@ def renderizar_comparacion_mensual(
     """
     por_mes = {str(fila.get("agrupacion", "")).zfill(2): fila for fila in filas if isinstance(fila, dict)}
     etiqueta = _etiqueta_medida(medida)
-    actual_nombre = f"FY{inicio_actual.year}"
-    anterior_nombre = f"FY{inicio_anterior.year}"
+    actual_nombre, anterior_nombre = etiquetas_comparacion_fiscal(inicio_actual, fin_actual, inicio_anterior, fin_anterior)
     meses = _iterar_meses(inicio_actual, fin_actual)
     total_actual = total_anterior = 0.0
     lineas = [
@@ -1037,12 +1067,11 @@ def renderizar_resumen_financiero(
 ) -> str:
     """Muestra ventas, MG y MGD desde una única consulta exacta."""
     fila = fila or {}
-    actual_nombre = f"FY{inicio_actual.year}" if inicio_actual.month == 5 else "Periodo actual"
-    anterior_nombre = f"FY{inicio_anterior.year}" if inicio_anterior and inicio_anterior.month == 5 else "Periodo anterior"
+    actual_nombre, anterior_nombre = etiquetas_comparacion_fiscal(inicio_actual, fin_actual, inicio_anterior, fin_anterior) if inicio_anterior and fin_anterior else ("Periodo actual", "Periodo anterior")
     lineas = [
         "**Resumen financiero comparativo**" if inicio_anterior else "**Resumen financiero**",
-        f"Periodo actual: **{inicio_actual:%d-%m-%Y} – {fin_actual:%d-%m-%Y}**" + (
-            f" · comparable: **{inicio_anterior:%d-%m-%Y} – {fin_anterior:%d-%m-%Y}**." if inicio_anterior and fin_anterior else "."
+        f"Periodo actual: **{etiqueta_ventana_fiscal(inicio_actual, fin_actual)}**" + (
+            f" frente a **{etiqueta_ventana_fiscal(inicio_anterior, fin_anterior)}**." if inicio_anterior and fin_anterior else "."
         ),
     ]
     if inicio_anterior:

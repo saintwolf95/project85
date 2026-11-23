@@ -250,15 +250,19 @@ def ensure_agent_signals_schema() -> None:
 
 
 def ensure_copilot_schema() -> None:
-    """Añade de forma aditiva el contexto analítico de los chats existentes."""
+    """Añade de forma aditiva el contexto y el registro de envíos de Copilot."""
     from sqlalchemy import inspect, text
 
-    models.CopilotChat.__table__.create(bind=engine, checkfirst=True)
-    columnas = {columna["name"] for columna in inspect(engine).get_columns("copilot_chats")}
-    if "contexto_analitico" not in columnas:
-        with engine.begin() as connection:
+    with engine.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SELECT pg_advisory_xact_lock(409247, 1)"))
+        models.CopilotChat.__table__.create(bind=connection, checkfirst=True)
+        models.CopilotMessage.__table__.create(bind=connection, checkfirst=True)
+        models.CopilotTurn.__table__.create(bind=connection, checkfirst=True)
+        columnas = {columna["name"] for columna in inspect(connection).get_columns("copilot_chats")}
+        if "contexto_analitico" not in columnas:
             connection.execute(text("ALTER TABLE copilot_chats ADD COLUMN contexto_analitico TEXT NOT NULL DEFAULT '{}'"))
-        logger.info("[STARTUP] Contexto analítico persistente del Copilot inicializado.")
+            logger.info("[STARTUP] Contexto analítico persistente del Copilot inicializado.")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -369,7 +373,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="API de Supply Chain",
     description="Backend Multi-Tenant con FastAPI y SQLite in-memory",
-    version="2.14.0",
+    version="2.15.0",
     lifespan=lifespan,
     docs_url=None if IS_PRODUCTION else "/docs",
     redoc_url=None if IS_PRODUCTION else "/redoc",

@@ -1,8 +1,11 @@
 from fastapi import APIRouter, Depends, Request, UploadFile, File, HTTPException
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError, OperationalError
 from pydantic import BaseModel, Field
 from typing import Any, List, Literal, Optional
 from datetime import datetime, timezone
+from uuid import UUID
 import logging
 import re
 import json
@@ -12,8 +15,13 @@ from ..copilot_service import (
     cleanup_old_chats,
     extract_signed_report_artifact,
     extract_signed_sql_export,
+    encode_report_artifact,
+    REPORT_MARKER_PATTERN,
+    PRESENTATION_MARKER_PATTERN,
+    extract_signed_visuals,
 )
-from ..models import Usuario, CopilotChat, CopilotMessage
+from ..models import Usuario, CopilotChat, CopilotMessage, CopilotTurn
+from ..copilot_evidence import tarjetas_visibles
 from ..api.deps import get_current_user
 from ..core.rate_limit import limiter
 from .. import models
@@ -155,6 +163,9 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     chat_id: Optional[int] = None
+    request_id: UUID | None = None
+    structured: bool = False
+    refresh_message_id: int | None = Field(default=None, gt=0)
     history: List[ChatMessage] = Field(..., min_length=1, max_length=MAX_CHAT_CONTEXT_MESSAGES)
     # Se aceptan valores heredados mientras los clientes con caché se actualizan;
     # el servicio los normaliza a Luna, Terra o Sol antes de llamar a OpenAI.
@@ -165,6 +176,9 @@ class ChatResponse(BaseModel):
     reply: str
     chat_id: int
     message_id: int
+    user_message_id: int
+    resultado: dict[str, Any] | None = None
+    pregunta: str | None = None
 
 class RenameChatRequest(BaseModel):
     titulo: str = Field(..., min_length=1, max_length=100)
@@ -280,7 +294,7 @@ def create_chat(db: Session = Depends(get_db), current_user: Usuario = Depends(g
     return {"id": new_chat.id, "titulo": new_chat.titulo, "actualizado_en": new_chat.actualizado_en}
 
 @router.get("/chats/{chat_id}")
-def get_chat_history(chat_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
+def get_chat_history(chat_id: int, structured: bool = False, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     # El historial es persistencia de la aplicacion, no una consulta analitica
     # generada por la IA. Leerlo con la sesion normal evita depender de grants
     # RO sobre tablas de chat creadas despues de configurar DATABASE_RO_URL.
@@ -288,14 +302,27 @@ def get_chat_history(chat_id: int, db: Session = Depends(get_db), current_user: 
     if not chat:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Chat no encontrado")
-    mensajes = db.query(CopilotMessage).filter(
-        CopilotMessage.chat_id == chat_id
-    ).order_by(CopilotMessage.creado_en.desc()).limit(MAX_CHAT_HISTORY_MESSAGES).all()
+    mensajes = db.query(CopilotMessage, CopilotTurn).outerjoin(CopilotTurn, and_(
+        CopilotTurn.pregunta_id == CopilotMessage.id,
+        CopilotTurn.chat_id == chat.id,
+        CopilotTurn.usuario_id == current_user.id,
+    )).filter(CopilotMessage.chat_id == chat_id).order_by(
+        CopilotMessage.creado_en.desc(), CopilotMessage.id.desc()
+    ).limit(MAX_CHAT_HISTORY_MESSAGES).all()
     mensajes.reverse()
-    return [
-        {"id": m.id, "role": m.rol, "content": m.contenido, "creado_en": _fecha_mensaje_api(m.creado_en)}
-        for m in mensajes
-    ]
+    history = []
+    for message, turn in mensajes:
+        item = {"id": message.id, "role": message.rol, "content": message.contenido, "creado_en": _fecha_mensaje_api(message.creado_en)}
+        if structured and message.rol == "assistant":
+            item["content"], vista = _presentar_resultado(message.contenido)
+            if vista:
+                item["resultado"] = vista
+        if turn is not None:
+            item["request_id"] = turn.request_id
+            if turn.respuesta_id is None:
+                item["pending_turn"] = {"request_id": turn.request_id, **_opciones_publicas(json.loads(turn.opciones))}
+        history.append(item)
+    return history
 
 @router.get("/chats/{chat_id}/export")
 def export_chat(
@@ -324,7 +351,7 @@ def export_chat(
         raise HTTPException(status_code=400, detail="El chat no tiene mensajes para exportar")
 
     def limpiar_contenido(contenido: str) -> str:
-        return re.sub(r"<!-- (?:sql_export|copilot_metrics|copilot_followups|copilot_chart|copilot_report): [\s\S]*? -->", "", contenido).strip()
+        return PRESENTATION_MARKER_PATTERN.sub("", contenido).strip()
 
     filas = spreadsheet_records([
         {
@@ -418,45 +445,132 @@ def delete_chat(chat_id: int, db: Session = Depends(get_db), current_user: Usuar
         db.commit()
     return {"success": True}
 
-@router.post("/chat")
+_VISTA_MARKER = re.compile(r"<!-- copilot_(?:metrics|chart|visual_signature): [A-Za-z0-9+/=]+ -->")
+
+
+def _presentar_resultado(content: str) -> tuple[str, dict | None]:
+    informe = extract_signed_report_artifact(content)
+    if not informe or not isinstance(vista := informe.get("vista"), dict) or vista.get("version") != 1:
+        return content, None
+    return _VISTA_MARKER.sub("", REPORT_MARKER_PATTERN.sub("", content)).strip(), {
+        **vista, "tarjetas": tarjetas_visibles(vista), "actualizable": "repetir" in informe,
+    }
+
+
+def _opciones_publicas(options: dict) -> dict:
+    return {key: options[key] for key in ("model_preference", "libreria_doc_ids", "refresh_message_id") if key in options}
+
+
+def _leer_contexto_intencion(raw: str | None) -> dict:
+    try:
+        value = json.loads(raw or "{}")
+        return value if isinstance(value, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def _reserve_copilot_question(db: Session, payload: ChatRequest, usuario_id: int) -> tuple[CopilotChat, CopilotMessage, CopilotTurn | None]:
+    """Commit the question once, including when the first send creates a chat."""
+    nuevo = payload.history[-1]
+    key = (usuario_id, str(payload.request_id)) if payload.request_id else None
+    opciones = {
+        "model_preference": payload.model_preference,
+        "libreria_doc_ids": sorted(set(payload.libreria_doc_ids or [])),
+        **({"refresh_message_id": payload.refresh_message_id} if payload.refresh_message_id else {}),
+    }
+    turn = db.get(CopilotTurn, key) if key else None
+    if turn is None:
+        if payload.chat_id is None:
+            chat = CopilotChat(usuario_id=usuario_id, titulo=nuevo.content[:30] + "...")
+            db.add(chat)
+            db.flush()
+        else:
+            chat = db.query(CopilotChat).filter_by(id=payload.chat_id, usuario_id=usuario_id).one_or_none()
+            if chat is None:
+                raise HTTPException(status_code=404, detail="Chat no encontrado")
+            chat.actualizado_en = datetime.utcnow()
+        message = CopilotMessage(chat_id=chat.id, rol="user", contenido=nuevo.content)
+        db.add(message)
+        db.flush()
+        if not key:
+            db.commit()
+            return chat, message, None
+        stored_options = {**opciones, "contexto_base": _leer_contexto_intencion(chat.contexto_analitico)}
+        turn = CopilotTurn(usuario_id=usuario_id, request_id=key[1], chat_id=chat.id, pregunta_id=message.id,
+                           opciones=json.dumps(stored_options, sort_keys=True, ensure_ascii=False))
+        db.add(turn)
+        try:
+            db.commit()
+        except IntegrityError:
+            # A concurrent submission may have created the winning chat/message.
+            # Rolling back this whole reservation removes any provisional copy.
+            db.rollback()
+            turn = db.get(CopilotTurn, key)
+            if turn is None:
+                raise
+
+    consulta = db.query(CopilotTurn).filter_by(usuario_id=usuario_id, request_id=str(payload.request_id))
+    try:
+        if db.get_bind().dialect.name == "sqlite":
+            # SQLite does not support row locks; use its transactional writer lock.
+            consulta.update({CopilotTurn.respuesta_id: CopilotTurn.respuesta_id}, synchronize_session=False)
+        turn = consulta.with_for_update(nowait=True).populate_existing().one_or_none()
+    except OperationalError as error:
+        if getattr(error.orig, "pgcode", getattr(error.orig, "sqlstate", None)) == "55P03" or (
+            db.get_bind().dialect.name == "sqlite" and "database is locked" in str(error.orig)
+        ):
+            raise HTTPException(status_code=409, detail="La solicitud todavía se está procesando. Reintenta en unos segundos para recuperar la respuesta.") from error
+        raise
+    if turn is None:
+        raise HTTPException(status_code=404, detail="Chat no encontrado")
+    chat = db.query(CopilotChat).filter_by(id=turn.chat_id, usuario_id=usuario_id).one_or_none()
+    message = turn.pregunta
+    if chat is None or message is None:
+        raise HTTPException(status_code=404, detail="Chat no encontrado")
+    if payload.chat_id not in (None, chat.id) or message.contenido != nuevo.content or _opciones_publicas(json.loads(turn.opciones)) != opciones:
+        raise HTTPException(status_code=409, detail="Esta solicitud ya identifica otra pregunta o configuración. Envía los cambios como una pregunta nueva.")
+    return chat, message, turn
+
+
+@router.post("/chat", response_model=ChatResponse)
 @limiter.limit("5/minute")
 def copilot_chat(request: Request, payload: ChatRequest, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     try:
-        # Si no hay chat_id, se crea uno
-        if not payload.chat_id:
-            chat = CopilotChat(usuario_id=current_user.id, titulo=payload.history[-1].content[:30] + "...")
-            db.add(chat)
-            db.commit()
-            db.refresh(chat)
-            chat_id = chat.id
-        else:
-            chat_id = payload.chat_id
-            chat = db.query(CopilotChat).filter(CopilotChat.id == chat_id, CopilotChat.usuario_id == current_user.id).first()
-            if not chat:
-                raise HTTPException(status_code=404, detail="Chat no encontrado")
-            chat.actualizado_en = datetime.utcnow()
-            db.commit()
-
-        # Extraer el historial para procesar (formato para process_copilot_chat)
-        # Podríamos usar el de la BD, pero process_copilot_chat requiere history de dicts
-        # Reconstruimos la historia completa desde la BBDD + el nuevo mensaje
+        refresh = None
+        if payload.refresh_message_id:
+            if not payload.request_id or not payload.chat_id:
+                raise HTTPException(status_code=422, detail="Para actualizar, indica la conversación y un identificador de solicitud.")
+            original = db.query(CopilotMessage).join(CopilotChat).filter(
+                CopilotMessage.id == payload.refresh_message_id, CopilotMessage.rol == "assistant",
+                CopilotMessage.chat_id == payload.chat_id, CopilotChat.usuario_id == current_user.id,
+            ).one_or_none()
+            if original is None:
+                raise HTTPException(status_code=404, detail="Resultado no encontrado en esta conversación.")
+            old_report = extract_signed_report_artifact(original.contenido)
+            refresh = (old_report or {}).get("repetir")
+            if not refresh:
+                raise HTTPException(status_code=409, detail="Este resultado antiguo no guarda su consulta original; vuelve a enviarla desde el chat.")
+            prompt = db.query(CopilotMessage).filter_by(id=refresh["pregunta_id"], chat_id=original.chat_id, rol="user").one_or_none()
+            if prompt is None:
+                raise HTTPException(status_code=409, detail="No está disponible la pregunta original.")
+            payload = payload.model_copy(update={
+                "history": [ChatMessage(role="user", content=prompt.contenido)],
+                "model_preference": refresh["modelo"], "libreria_doc_ids": refresh["documentos"],
+            })
+        chat, user_msg_db, turn = _reserve_copilot_question(db, payload, current_user.id)
+        chat_id, user_message_id = chat.id, user_msg_db.id
+        if turn is not None and turn.respuesta_id is not None:
+            saved = turn.respuesta
+            content, vista = _presentar_resultado(saved.contenido) if payload.structured else (saved.contenido, None)
+            return {"reply": content, "resultado": vista, "chat_id": chat_id, "message_id": saved.id, "user_message_id": user_message_id, "pregunta": user_msg_db.contenido}
+        before_message_id = refresh["pregunta_id"] if refresh else user_message_id
         mensajes_previos = db.query(CopilotMessage).filter(
-            CopilotMessage.chat_id == chat_id
-        ).order_by(CopilotMessage.creado_en.desc()).limit(MAX_CHAT_CONTEXT_MESSAGES).all()
+            CopilotMessage.chat_id == chat_id, CopilotMessage.id < before_message_id
+        ).order_by(CopilotMessage.id.desc()).limit(MAX_CHAT_CONTEXT_MESSAGES).all()
         mensajes_previos.reverse()
-        
-        # El payload.history normalmente trae solo el nuevo mensaje si el frontend está bien diseñado, 
-        # pero si envía todo el historial, guardamos solo el último para evitar duplicados.
-        nuevo_mensaje = payload.history[-1]
-        
-        # Guardar la pregunta del usuario
-        user_msg_db = CopilotMessage(chat_id=chat_id, rol=nuevo_mensaje.role, contenido=nuevo_mensaje.content)
-        db.add(user_msg_db)
-        db.commit()
 
-        # Reconstruir history para la IA
-        history_dicts = [{"role": m.rol, "content": m.contenido} for m in mensajes_previos]
-        history_dicts.append({"role": nuevo_mensaje.role, "content": nuevo_mensaje.content})
+        history_dicts = [{"role": m.rol, "content": PRESENTATION_MARKER_PATTERN.sub("", m.contenido).strip() if m.rol == "assistant" else m.contenido} for m in mensajes_previos]
+        history_dicts.append({"role": "user", "content": user_msg_db.contenido})
 
         # Obtener contexto de negocio
         empresa = db.query(models.Empresa).filter(models.Empresa.id == current_user.empresa_id).first()
@@ -478,11 +592,14 @@ def copilot_chat(request: Request, payload: ChatRequest, db: Session = Depends(g
                 logger.warning(f"Error cargando docs LibrerIA: {e_lib}")
 
         # DB RO para queries analíticas de la IA
-        try:
-            contexto_intencion = json.loads(chat.contexto_analitico or "{}")
-        except (TypeError, json.JSONDecodeError):
-            logger.warning("[COPILOT] Contexto analítico inválido para chat_id=%s; se reinicia.", chat_id)
-            contexto_intencion = {}
+        if refresh:
+            contexto_intencion = refresh["contexto"]
+        elif turn is not None:
+            # Older pending turns did not save their starting context. Use their
+            # preceding messages, never the contract from a newer turn.
+            contexto_intencion = json.loads(turn.opciones).get("contexto_base", {})
+        else:
+            contexto_intencion = _leer_contexto_intencion(chat.contexto_analitico)
         from ..database import SessionLocalRO
         db_ro = SessionLocalRO()
         try:
@@ -502,15 +619,37 @@ def copilot_chat(request: Request, payload: ChatRequest, db: Session = Depends(g
         # contrato para que «lo mismo» siga siendo interpretable.
         from ..copilot_orchestrator import analizar_intencion, serializar_intento
         intento_actual, _ = analizar_intencion(history_dicts, contexto_intencion)
-        if intento_actual:
-            chat.contexto_analitico = json.dumps(serializar_intento(intento_actual), ensure_ascii=False)
+        informe = extract_signed_report_artifact(reply)
+        bloques = ((informe or {}).get("vista") or {}).get("bloques") or []
+        if intento_actual and (not bloques or any(block.get("estado") in {"calculado", "sin_datos"} for block in bloques)):
+            # Distinct requests can complete out of order. Serialize the context
+            # update per chat and leave the contract of a newer completed turn intact.
+            chat = db.query(CopilotChat).filter_by(id=chat_id, usuario_id=current_user.id).with_for_update().populate_existing().one_or_none()
+            if chat is None:
+                raise HTTPException(status_code=404, detail="Chat no encontrado")
+            newer = db.query(CopilotTurn.pregunta_id).filter(
+                CopilotTurn.chat_id == chat_id, CopilotTurn.pregunta_id > user_message_id, CopilotTurn.respuesta_id.is_not(None),
+            ).first()
+            if newer is None:
+                chat.contexto_analitico = json.dumps(serializar_intento(intento_actual), ensure_ascii=False)
+
+        if informe and informe.get("vista"):
+            informe["repetir"] = refresh or {"pregunta_id": user_message_id, "modelo": payload.model_preference,
+                                              "documentos": payload.libreria_doc_ids or [], "contexto": contexto_intencion}
+            informe["vista"].update(extract_signed_visuals(reply))
+            reply = REPORT_MARKER_PATTERN.sub("", reply).strip() + "\n\n" + encode_report_artifact(informe)
             
         # Guardar respuesta IA
         assistant_msg_db = CopilotMessage(chat_id=chat_id, rol="assistant", contenido=reply)
         db.add(assistant_msg_db)
+        db.flush()
+        if turn is not None:
+            turn.respuesta_id = assistant_msg_db.id
+        message_id = assistant_msg_db.id
         db.commit()
 
-        return {"reply": reply, "chat_id": chat_id, "message_id": assistant_msg_db.id}
+        content, vista = _presentar_resultado(reply) if payload.structured else (reply, None)
+        return {"reply": content, "resultado": vista, "chat_id": chat_id, "message_id": message_id, "user_message_id": user_message_id, "pregunta": user_msg_db.contenido}
     except HTTPException:
         db.rollback()
         raise
@@ -538,11 +677,14 @@ def download_message_export(
         CopilotChat.usuario_id == current_user.id
     ).first()
     
-    if not msg:
+    if not msg or msg.rol != "assistant":
         raise HTTPException(status_code=404, detail="Mensaje no encontrado")
 
     informe = extract_signed_report_artifact(msg.contenido)
     if informe:
+        if isinstance(vista := informe.get("vista"), dict) and vista.get("version") == 1:
+            from ..copilot_downloads import exportar_resultado_guardado
+            return exportar_resultado_guardado(vista, message_id, format)
         return _exportar_informe_ejecutivo(informe, message_id, format)
         
     # 2. Extraer el SQL firmado

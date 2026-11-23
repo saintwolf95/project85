@@ -9,7 +9,9 @@ from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
-from reportlab.platypus import CondPageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import CondPageBreak, LongTable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from .copilot_evidence import bloques_exportables, cabecera_columna, detalle_bloque, metadatos_vista, valor_visible
 
 
 TITULOS = {"resumen": "Resumen ejecutivo", "total": "Resumen de ventas", "sku": "Productos", "cliente": "Clientes", "seccion": "Secciones", "familia": "Familias", "marca": "Marcas", "familia_marca": "Familias y marcas", "mes": "Evolución mensual", "estado_bloques": "Estado de los análisis"}
@@ -78,6 +80,46 @@ def generar_pdf_informe(informe, message_id):
     actual, anterior = informe.get("periodo_actual") or {}, informe.get("periodo_anterior") or {}
     story = [Paragraph("Informe de AI Copilot", titulo), Paragraph(f"<b>Período actual:</b> {_fecha(actual.get('inicio'))} - {_fecha(actual.get('fin'))} &nbsp;&nbsp; <b>Período comparable:</b> {_fecha(anterior.get('inicio'))} - {_fecha(anterior.get('fin'))}", texto), Paragraph(f"Datos procedentes del informe generado · Referencia {int(message_id)} · Importes en euros, redondeados sin decimales", nota), Spacer(1, 0.25*cm)]
     resultados = informe.get("resultados") if isinstance(informe.get("resultados"), dict) else {}
+    vista = informe.get("vista")
+    if isinstance(vista, dict) and vista.get("version") == 1:
+        story = [Paragraph("Resultado guardado de AI Copilot", titulo),
+                 Paragraph(f"Mensaje {int(message_id)} · Importes en euros sin decimales", nota), Spacer(1, 0.25 * cm)]
+        for label, value in metadatos_vista(vista):
+            story.append(Paragraph(f"<b>{escape(label)}:</b> {escape(value)}", texto))
+        export_blocks = bloques_exportables(vista)
+        for block in export_blocks:
+            if not block["columnas"]:
+                story.append(Paragraph(f"<b>{escape(block['titulo'])}:</b> {escape(detalle_bloque(block))}", texto))
+        for block in export_blocks:
+            if not block["columnas"]:
+                continue
+            story.extend([CondPageBreak(3 * cm), Paragraph(escape(block["titulo"]), subtitulo),
+                          Paragraph(escape(detalle_bloque(block)), nota), Spacer(1, 0.13 * cm)])
+            columns = block["columnas"]
+            for start in range(0, len(columns), 7):
+                if start:
+                    story.extend([CondPageBreak(2.5 * cm), Paragraph(escape(block["titulo"]) + " - más columnas", subtitulo)])
+                indexes = list(range(start, min(len(columns), start + 7)))
+                if start and columns[0]["unidad"] == "texto":
+                    indexes.insert(0, 0)
+                selected = [columns[i] for i in indexes]
+                data = [[Paragraph(escape(cabecera_columna(col)), cabeza) for col in selected]]
+                data.extend([Paragraph(escape(valor_visible(row[i], columns[i]["unidad"])),
+                                       texto if columns[i]["unidad"] == "texto" else numero) for i in indexes]
+                            for row in block["filas"])
+                weights = [
+                    0.95 if col["clave"] in {"sku", "referencia", "codigo"} else
+                    2.0 if col["clave"] in {"producto", "nombre", "agrupacion", "entidad"} else
+                    1.22 if col["unidad"] == "texto" else 1.05
+                    for col in selected
+                ]
+                table = LongTable(data, colWidths=[doc.width * weight / sum(weights) for weight in weights],
+                                  repeatRows=1, hAlign="LEFT", splitInRow=1)
+                table.setStyle(TableStyle([("BACKGROUND", (0,0), (-1,0), colors.HexColor("#17395f")),
+                    ("ROWBACKGROUNDS", (0,1), (-1,-1), [colors.white, colors.HexColor("#f2f6fa")]),
+                    ("VALIGN", (0,0), (-1,-1), "TOP"), ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4)]))
+                story.extend([table, Spacer(1, 0.2 * cm)])
+        resultados = {}
     if any(isinstance(f, dict) and f.get("comparacion_provisional") for v in resultados.values() for f in (v if isinstance(v, list) else [v])):
         story.append(Paragraph("Las diferencias provisionales comparan los importes registrados, pero no acreditan una evolución comparable: revise las fechas y la cobertura.", nota))
     for bloque, valor in resultados.items():

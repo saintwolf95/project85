@@ -82,7 +82,8 @@ def generar_pdf_informe(informe, message_id):
     resultados = informe.get("resultados") if isinstance(informe.get("resultados"), dict) else {}
     vista = informe.get("vista")
     if isinstance(vista, dict) and vista.get("version") == 1:
-        story = [Paragraph("Resultado guardado de AI Copilot", titulo),
+        title = "Resumen ejecutivo fiscal" if vista.get("perfil") == "ejecutivo_fiscal" else "Resultado guardado de AI Copilot"
+        story = [Paragraph(title, titulo),
                  Paragraph(f"Mensaje {int(message_id)} · Importes en euros sin decimales", nota), Spacer(1, 0.25 * cm)]
         for label, value in metadatos_vista(vista):
             story.append(Paragraph(f"<b>{escape(label)}:</b> {escape(value)}", texto))

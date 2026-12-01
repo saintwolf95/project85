@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { api, getCopilotChats, getCopilotChatHistory, deleteCopilotChat, renameCopilotChat, getBusinessContext, updateBusinessContext, uploadBusinessDocument, getLibreriaDocuments, getCopilotCapabilities } from '../services/api';
 import type { CopilotCapabilities, CopilotChat, CopilotMessage, CopilotPendingTurn, CopilotResultView, LibreriaDocument } from '../services/api';
-import { CopilotResultCards, CopilotResultMeta, CopilotResultTables } from '../components/copilot/CopilotResult';
+import { CopilotFiscalCards, CopilotFiscalIntro, CopilotResultCards, CopilotResultMeta, CopilotResultTables } from '../components/copilot/CopilotResult';
 import { Send, Bot, User, Zap, Brain, Plus, MessageSquare, Trash2, Pencil, Loader2, Menu, X, BookOpen, Save, Paperclip, Download, Copy, Check, Library, ChevronDown, RotateCcw, AlertCircle, ArrowRight, FileText } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -1049,11 +1049,21 @@ export const AiCopilot = () => {
                     ) : (
                       <>
                         <CopyButton text={msg.content} />
-                        {msg.result && <CopilotResultMeta result={msg.result} />}
-                        {msg.result ? <CopilotResultCards result={msg.result} /> : <CopilotMetricCards content={msg.content} />}
+                        {msg.result?.perfil === 'ejecutivo_fiscal' ? (
+                          <>
+                            <CopilotFiscalIntro result={msg.result} />
+                            <CopilotFiscalCards result={msg.result} />
+                            <CopilotResultMeta result={msg.result} />
+                          </>
+                        ) : (
+                          <>
+                            {msg.result && <CopilotResultMeta result={msg.result} />}
+                            {msg.result ? <CopilotResultCards result={msg.result} /> : <CopilotMetricCards content={msg.content} />}
+                          </>
+                        )}
                         <CopilotChartFromMessage content={msg.content} result={msg.result} />
                         {msg.result && <CopilotResultTables result={msg.result} />}
-                        <Explanation className={msg.result ? 'copilot-markdown mt-4 max-w-none rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700' : 'copilot-markdown max-w-none'}>
+                        {msg.result?.perfil !== 'ejecutivo_fiscal' && <Explanation className={msg.result ? 'copilot-markdown mt-4 max-w-none rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700' : 'copilot-markdown max-w-none'}>
                           {msg.result && <summary className="cursor-pointer text-sm font-semibold">Explicación y notas del análisis</summary>}
                           <ReactMarkdown
                             remarkPlugins={[remarkGfm]}
@@ -1096,7 +1106,7 @@ export const AiCopilot = () => {
                           >
                             {cleanCopilotContent(msg.content)}
                           </ReactMarkdown>
-                        </Explanation>
+                        </Explanation>}
                           <CopilotFollowups content={msg.content} onSelect={handleSend} disabled={isLoading} />
                           {msg.result ? (
                             <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-700">

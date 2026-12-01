@@ -207,3 +207,8 @@ En comparaciones multidimensionales, los extremos de los registros se contrastan
 ## PDF ejecutivo
 
 - El PDF usa etiquetas de negocio y formato español; importes monetarios sin decimales, porcentajes con dos decimales. Las diferencias provisionales se identifican y no se convierten en variaciones verificadas. El Excel conserva los datos completos y su precisión.
+## En desarrollo · Resumen ejecutivo fiscal
+
+- Las preguntas ejecutivas sobre el ejercicio fiscal en curso siguen el perfil `ejecutivo_fiscal` (`app/copilot_fiscal.py`): breve introducción y cinco tarjetas (ventas, MG, MGD, %MG, %MGD), top 10 de clientes/secciones y ABC del período. No se incluye la tendencia diaria por defecto; los desgloses explícitos siguen su ruta habitual.
+- Un solo SELECT parametrizado lee la fuente de ventas compartida, acota desde el 1 de mayo hasta el último dato observado y compara con el mismo tramo del FY previo. Si no coinciden los extremos esperados, muestra fechas observadas y omite cambios y alertas; esa prueba no certifica que no existan huecos internos. Las tasas requieren ventas positivas y se comparan en puntos porcentuales.
+- El ABC fiscal cuenta clientes identificados y productos con ventas netas positivas; los cortes 80/95 conservan en su clase la entidad que cruza el corte. No sustituye el ABC de 90 días. Las caídas muestran la contribución de la sección con mayor descenso dentro del cliente, sin inferir su causa comercial. PDF, Excel y CSV reutilizan el resultado firmado sin consultar la base de nuevo.

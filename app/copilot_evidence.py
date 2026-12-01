@@ -24,6 +24,8 @@ DIMENSIONES = {
     "tendencia": "Evolución", "puente": "Precio, volumen y mix", "senales": "Señales verificadas",
     "clientes_activos": "Clientes activos", "clientes_comparativa": "Clientes", "top_productos": "Productos destacados",
     "top_caidas_sku": "Productos con mayor caída", "estado_bloques": "Estado de los bloques",
+    "fiscal_clientes": "Top 10 clientes", "fiscal_secciones": "Top 10 secciones",
+    "fiscal_abc": "Distribución ABC fiscal", "fiscal_alertas": "Mayores caídas por cliente",
 }
 FILTROS = {
     "sku": "Código de producto", "nombre_producto": "Producto", "familia": "Familia", "marca": "Marca",
@@ -62,6 +64,7 @@ NUMEROS = {
     "efecto_precio_eur": ("Efecto precio", "eur"), "precio_medio_a_eur": ("Precio medio comparado", "eur"),
     "precio_medio_b_eur": ("Precio medio actual", "eur"), "variacion_observada": ("Variación observada", "eur"),
     "variacion_eur": ("Variación", "eur"),
+    "abc_a": ("Clase A", "unidades"), "abc_b": ("Clase B", "unidades"), "abc_c": ("Clase C", "unidades"),
 }
 UNIDADES = {"eur": "€", "porcentaje": "%", "pp": "p. p.", "dias": "días", "unidades": ""}
 ESTADOS = {"calculado": "Calculado", "sin_datos": "Sin datos", "error": "No se pudo calcular", "no_disponible": "No disponible"}
@@ -105,6 +108,14 @@ def _block_label(key: str) -> str:
 
 
 def _column(key: str, block: str, unit: str, actual: dict | None, anterior: dict | None) -> dict | None:
+    if block == "fiscal_abc" and key == "agrupacion":
+        return {"clave": key, "etiqueta": "Dimensión", "unidad": "texto"}
+    if block == "fiscal_alertas" and key in {"variacion_eur", "variacion_pct", "seccion", "impacto_eur"}:
+        label, units = {
+            "variacion_eur": ("Caída del cliente en euros", "eur"), "variacion_pct": ("Caída relativa del cliente", "porcentaje"),
+            "seccion": ("Sección con mayor caída", "texto"), "impacto_eur": ("Caída en esa sección", "eur"),
+        }[key]
+        return {"clave": key, "etiqueta": label, "unidad": units}
     if key in TEXTOS:
         text = DIMENSIONES.get(block, "Descripción") if key == "agrupacion" else TEXTOS[key]
         return {"clave": key, "etiqueta": text, "unidad": "texto"}
@@ -155,7 +166,7 @@ def crear_vista_informe(dossier: dict[str, Any]) -> dict[str, Any]:
             keys = [k for k in keys if k not in {"variacion_absoluta", "variacion_pct"}]
         for row in rows:
             last_dates.extend(value for k in ("fecha_maxima_actual", "fecha_maxima", "fecha_ultima") if (value := _date(row.get(k))))
-        block_unit = next((pair[1] for m, pair in METRICAS.items() if key.startswith(m + "_")), unit)
+        block_unit = "eur" if key in {"fiscal_clientes", "fiscal_secciones"} else next((pair[1] for m, pair in METRICAS.items() if key.startswith(m + "_")), unit)
         own_actual, own_anterior = (_ventana(w) for w in block_windows[key]) if key in block_windows else (None, None)
         columns = [column for k in keys if (column := _column(k, key, block_unit, own_actual or actual, own_anterior or anterior))]
         detail = details.get(key, "")
@@ -170,9 +181,19 @@ def crear_vista_informe(dossier: dict[str, Any]) -> dict[str, Any]:
                            "columnas": [], "filas": [], "limitado": False})
     if (last_data := _date(dossier.get("ultimo_dato"))):
         last_dates.append(last_data)
+    fiscal = {}
+    if dossier.get("perfil") == "ejecutivo_fiscal":
+        kpis = [
+            {"clave": item["clave"], "etiqueta": {"margen_pct": "%MG", "mgd_pct": "%MGD"}.get(item["clave"], METRICAS[item["clave"]][0]),
+             "unidad": METRICAS[item["clave"]][1],
+             **{field: _scalar(item.get(field)) for field in ("actual", "anterior", "diferencia", "relativa")}}
+            for item in dossier["kpis_fiscales"]
+        ]
+        fiscal = {"perfil": "ejecutivo_fiscal", "introduccion": dossier["introduccion"],
+                  "comparabilidad": dossier.get("comparabilidad"), "kpis_fiscales": kpis}
     return {"version": 1, "metrica": metric, "unidad": unit, "periodo_actual": actual, "periodo_anterior": anterior,
             "ultimo_dato": max(last_dates).isoformat() if last_dates else None, "filtros": filters, "bloques": blocks,
-            "aviso": dossier.get("aviso") or None}
+            "aviso": dossier.get("aviso") or None, **fiscal}
 
 
 def valor_visible(value: Any, unit: str) -> str:
@@ -210,6 +231,10 @@ def metadatos_vista(vista: dict) -> list[tuple[str, str]]:
     fields.extend((f["nombre"], str(f["valor"])) for f in vista["filtros"])
     if vista.get("aviso"):
         fields.append(("Nota", vista["aviso"]))
+    if vista.get("introduccion"):
+        fields.insert(0, ("Resumen", vista["introduccion"]))
+    if vista.get("comparabilidad"):
+        fields.append(("Comparación", vista["comparabilidad"]))
     return fields
 
 
@@ -234,6 +259,18 @@ def tarjetas_visibles(vista: dict) -> list[dict]:
 def bloques_exportables(vista: dict) -> list[dict]:
     """The visible indicators and graph series also travel with the saved details."""
     blocks = []
+    if vista.get("perfil") == "ejecutivo_fiscal":
+        for unit, title, delta_unit in (("eur", "Ventas y márgenes", "eur"), ("porcentaje", "Tasas de margen", "pp")):
+            columns = [{"clave": key, "etiqueta": label, "unidad": measure} for key, label, measure in (
+                ("etiqueta", "Indicador", "texto"),
+                ("actual", (vista.get("periodo_actual") or {}).get("etiqueta", "Actual").split(" · ")[0], unit),
+                ("anterior", (vista.get("periodo_anterior") or {}).get("etiqueta", "Ejercicio anterior").split(" · ")[0], unit),
+                ("diferencia", "Variación", delta_unit),
+            )]
+            if unit == "eur":
+                columns.append({"clave": "relativa", "etiqueta": "Variación relativa (solo ventas)", "unidad": "porcentaje"})
+            blocks.append({"titulo": title, "estado": "calculado", "columnas": columns,
+                           "filas": [[item[col["clave"]] for col in columns] for item in vista["kpis_fiscales"] if item["unidad"] == unit]})
     if cards := tarjetas_visibles(vista):
         blocks.append({"titulo": "Indicadores del resumen", "estado": "calculado",
                        "columnas": [{k: v for k, v in card.items() if k != "valor"} for card in cards],

@@ -913,8 +913,15 @@ def process_copilot_chat(
     usage_context = {"bind": db.get_bind(), "empresa_id": empresa_id}
     
     # Las preguntas agregadas frecuentes se resuelven con SQL parametrizado y exacto.
-    from .copilot_orchestrator import analizar_intencion, crear_consulta_semantica
+    from .copilot_orchestrator import analizar_intencion, crear_consulta_semantica, resolver_periodo
     from .copilot_business_tools import buscar_senales, descomponer_variacion, semantic_context, serie_temporal
+    from .copilot_fiscal import construir_resumen_fiscal, es_resumen_fiscal
+
+    if _intento_forzado is None and es_resumen_fiscal(user_message):
+        _, inicio, fin = resolver_periodo("este año fiscal")
+        dossier = construir_resumen_fiscal(db, empresa_id, inicio, fin)
+        texto = " ".join(filter(None, (dossier["introduccion"], dossier.get("comparabilidad"))))
+        return f"{texto}\n\n{build_report_artifact_marker(dossier)}"
 
     intento, aclaracion = analizar_intencion(history, contexto_intencion)
     if _intento_forzado is not None:

@@ -513,6 +513,18 @@ export interface CopilotResultView {
   indicadores?: unknown;
   tarjetas?: { clave: string; etiqueta: string; unidad: string; valor: number | null }[];
   grafico?: unknown;
+  perfil?: 'ejecutivo_fiscal';
+  introduccion?: string;
+  comparabilidad?: string | null;
+  kpis_fiscales?: {
+    clave: string;
+    etiqueta: string;
+    unidad: 'eur' | 'porcentaje';
+    actual: number | null;
+    anterior: number | null;
+    diferencia: number | null;
+    relativa: number | null;
+  }[];
 }
 
 export interface CopilotPendingTurn {

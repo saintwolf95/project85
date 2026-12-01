@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ArrowDown, ArrowUp, Minus } from 'lucide-react';
 import type { CopilotCell, CopilotResultBlock, CopilotResultView } from '../../services/api';
 
 const units: Record<string, string> = { eur: '€', porcentaje: '%', pp: 'p. p.', dias: 'días', unidades: 'unidades' };
@@ -6,6 +7,7 @@ const labels = { calculado: 'Calculado', sin_datos: 'Sin datos', error: 'No se p
 const ROWS_PER_PAGE = 20;
 const numberFormat = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0, useGrouping: 'always' });
 const decimalFormat = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' });
+const midAmountFormat = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 2 });
 
 function formatCell(value: CopilotCell, unit: string): string {
   if (value === null || value === undefined) return 'N/D';
@@ -13,6 +15,54 @@ function formatCell(value: CopilotCell, unit: string): string {
   if (typeof value !== 'number') return value;
   const formatted = (['eur', 'unidades'].includes(unit) ? numberFormat : decimalFormat).format(value);
   return unit === 'unidades' ? formatted : `${formatted}${units[unit] ? ` ${units[unit]}` : ''}`;
+}
+
+function formatFiscalAmount(value: number | null, unit: string): string {
+  if (value !== null && unit === 'eur') {
+    if (Math.abs(value) >= 1_000_000) return `${midAmountFormat.format(value / 1_000_000)} M €`;
+    if (Math.abs(value) >= 1_000) return `${midAmountFormat.format(value / 1_000)} mil €`;
+  }
+  return formatCell(value, unit);
+}
+
+export function CopilotFiscalIntro({ result }: { result: CopilotResultView }) {
+  return <p className="mb-3 text-base font-semibold leading-relaxed sm:text-lg">{result.introduccion}</p>;
+}
+
+export function CopilotFiscalCards({ result }: { result: CopilotResultView }) {
+  const previous = result.periodo_anterior ? `FY${result.periodo_anterior.inicio.slice(0, 4)}` : 'Ejercicio anterior';
+  return (
+    <section aria-label="Indicadores fiscales" className="mb-4">
+      <div className="grid gap-2 min-[390px]:grid-cols-2 md:grid-cols-3 2xl:grid-cols-5">
+        {result.kpis_fiscales?.map(({ clave, etiqueta, unidad, actual, anterior, diferencia, relativa }) => {
+          const Icon = diferencia === null || diferencia === 0 ? Minus : diferencia > 0 ? ArrowUp : ArrowDown;
+          const deltaUnit = unidad === 'eur' ? 'eur' : 'pp';
+          const exact = formatCell(actual, unidad);
+          return (
+            <div key={clave} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900/50">
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300">{etiqueta}</p>
+              <p title={exact} aria-label={exact} className="mt-1 text-xl font-semibold tabular-nums [overflow-wrap:anywhere] sm:text-2xl">
+                {formatFiscalAmount(actual, unidad)}
+              </p>
+              <p className="mt-1 text-xs tabular-nums text-slate-600 dark:text-slate-300">{previous}: {formatCell(anterior, unidad)}</p>
+              {diferencia !== null && (
+                <p className={`mt-1 flex flex-wrap items-center gap-x-1 text-xs font-semibold tabular-nums ${diferencia < 0 ? 'text-red-700 dark:text-red-300' : diferencia > 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}`}>
+                  <Icon aria-hidden="true" size={14} />
+                  <span>{diferencia > 0 ? '+' : ''}{formatFiscalAmount(diferencia, deltaUnit)}</span>
+                  {relativa !== null && <span>({relativa > 0 ? '+' : ''}{formatCell(relativa, 'porcentaje')})</span>}
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {result.comparabilidad && (
+        <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          {result.comparabilidad}
+        </p>
+      )}
+    </section>
+  );
 }
 
 export function CopilotResultCards({ result }: { result: CopilotResultView }) {

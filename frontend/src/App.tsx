@@ -19,7 +19,7 @@ import { AiControlNotifications } from './pages/AiControlNotifications';
 import { AiControlGuide } from './pages/AiControlGuide';
 import { DataEngineering } from './pages/DataEngineering';
 import { DataImportGuide } from './pages/DataImportGuide';
-import { PowerBiMock } from './pages/PowerBiMock';
+import { PowerBi } from './pages/PowerBi';
 import { Libreria } from './pages/Libreria';
 import { Marginality } from './pages/Marginality';
 import { MarginEntity } from './pages/MarginEntity';
@@ -64,7 +64,7 @@ function App() {
             <Route path="marginalidad/:tipo/:id" element={<RequireSection section="marginalidad"><MarginEntity /></RequireSection>} />
             <Route path="integrations" element={<RequireSection section="integrations"><DataEngineering /></RequireSection>} />
             <Route path="import-guide" element={<RequireSection section="import-guide"><DataImportGuide /></RequireSection>} />
-            <Route path="powerbi" element={<RequireSection section="powerbi"><PowerBiMock /></RequireSection>} />
+            <Route path="powerbi" element={<RequireSection section="powerbi"><PowerBi /></RequireSection>} />
             <Route path="libreria" element={<RequireSection section="libreria"><Libreria /></RequireSection>} />
             <Route path="access-admin" element={<RequireSection section="admin"><AccessAdmin /></RequireSection>} />
             <Route path="*" element={<Navigate to="/" replace />} />

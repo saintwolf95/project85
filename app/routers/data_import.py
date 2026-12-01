@@ -15,7 +15,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session
 
-from ..api.deps import get_current_active_admin
+from ..api.access import requiere_seccion
 from ..core.rate_limit import limiter
 from ..database import get_db
 from ..models import (
@@ -32,6 +32,7 @@ from ..models import (
 
 
 router = APIRouter(prefix="/data-import", tags=["data-import"])
+acceso_importacion = requiere_seccion("integrations")
 logger = logging.getLogger(__name__)
 
 MAX_IMPORT_FILE_SIZE = 50 * 1024 * 1024
@@ -941,7 +942,7 @@ def _ensure_inventory_schema(db: Session) -> None:
 @router.get("/template/{dataset}")
 def download_template(
     dataset: str,
-    current_user: Usuario = Depends(get_current_active_admin),
+    current_user: Usuario = Depends(acceso_importacion),
 ):
     if dataset not in SUPPORTED_DATASETS:
         raise HTTPException(status_code=404, detail="Plantilla no encontrada.")
@@ -964,7 +965,7 @@ async def validate_import(
     request: Request,
     dataset: str = Form(...),
     file: UploadFile = File(...),
-    current_user: Usuario = Depends(get_current_active_admin),
+    current_user: Usuario = Depends(acceso_importacion),
 ):
     source_rows, metadata = await _read_tabular_file(file, dataset)
     _ensure_source_empresa_matches(source_rows, current_user.empresa_id)
@@ -986,7 +987,7 @@ async def load_import(
     sales_mode: str = Form("upsert_keys"),
     refresh_metrics: bool = Form(True),
     file: UploadFile = File(...),
-    current_user: Usuario = Depends(get_current_active_admin),
+    current_user: Usuario = Depends(acceso_importacion),
     db: Session = Depends(get_db),
 ):
     sales_mode = _resolve_sales_mode(sales_mode, replace_existing if dataset == "sales" else False)
@@ -1338,7 +1339,7 @@ async def load_import(
 @limiter.limit("10/minute")
 def refresh_import_metrics(
     request: Request,
-    current_user: Usuario = Depends(get_current_active_admin),
+    current_user: Usuario = Depends(acceso_importacion),
     db: Session = Depends(get_db),
 ):
     """Actualiza las métricas derivadas después de una carga secuencial."""
@@ -1353,7 +1354,7 @@ def refresh_import_metrics(
 
 @router.get("/status")
 def import_status(
-    current_user: Usuario = Depends(get_current_active_admin),
+    current_user: Usuario = Depends(acceso_importacion),
     db: Session = Depends(get_db),
 ):
     empresa_id = current_user.empresa_id

@@ -5,6 +5,8 @@ import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './context/useAuth';
 import Login from './pages/Login';
 import { Layout } from './components/Layout';
+import { AccessBoundary, RequireSection } from './components/AccessBoundary';
+import { AccessAdmin } from './pages/AccessAdmin';
 import { Home } from './pages/Home';
 import { Intelligence } from './pages/Intelligence';
 import { DemandForecasting } from './pages/DemandForecasting';
@@ -42,28 +44,29 @@ function App() {
           <Routes>
           <Route path="/login" element={<Login />} />
           {OfficeDemo && <Route path="/oficina-demo" element={<Suspense fallback={<div className="p-8">Cargando oficina…</div>}><OfficeDemo /></Suspense>} />}
-          <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
-            <Route index element={<Home />} />
-            <Route path="sales" element={<Sales />} />
-            <Route path="inventory" element={<Intelligence />} />
-            <Route path="forecast" element={<DemandForecasting />} />
-            <Route path="alerts" element={<ActionableInsights />} />
-            <Route path="copilot" element={<AiCopilot />} />
-            <Route path="ai-control" element={<AiControlToday />} />
-            <Route path="ai-control/analistas" element={<AiControlPanel />} />
-            <Route path="ai-control/oficina" element={<Suspense fallback={<div className="p-8">Cargando oficina…</div>}><AgentOffice /></Suspense>} />
-            <Route path="ai-control/senal/:id" element={<AiControlSignalDetail />} />
-            <Route path="ai-control/episodio/:id" element={<AiControlEpisodeDetail />} />
-            <Route path="ai-control/decisiones" element={<AiControlDecisions />} />
-            <Route path="ai-control/reglas" element={<AiControlBusinessRules />} />
-            <Route path="ai-control/avisos" element={<AiControlNotifications />} />
-            <Route path="ai-control/guia" element={<AiControlGuide />} />
-            <Route path="marginalidad" element={<Marginality />} />
-            <Route path="marginalidad/:tipo/:id" element={<MarginEntity />} />
-            <Route path="integrations" element={<DataEngineering />} />
-            <Route path="import-guide" element={<DataImportGuide />} />
-            <Route path="powerbi" element={<PowerBiMock />} />
-            <Route path="libreria" element={<Libreria />} />
+          <Route path="/" element={<ProtectedRoute><AccessBoundary><Layout /></AccessBoundary></ProtectedRoute>}>
+            <Route index element={<RequireSection section="dashboard"><Home /></RequireSection>} />
+            <Route path="sales" element={<RequireSection section="sales"><Sales /></RequireSection>} />
+            <Route path="inventory" element={<RequireSection section="inventory"><Intelligence /></RequireSection>} />
+            <Route path="forecast" element={<RequireSection section="forecast"><DemandForecasting /></RequireSection>} />
+            <Route path="alerts" element={<RequireSection section="ai-control"><ActionableInsights /></RequireSection>} />
+            <Route path="copilot" element={<RequireSection section="copilot"><AiCopilot /></RequireSection>} />
+            <Route path="ai-control" element={<RequireSection section="ai-control"><AiControlToday /></RequireSection>} />
+            <Route path="ai-control/analistas" element={<RequireSection section="ai-control"><AiControlPanel /></RequireSection>} />
+            <Route path="ai-control/oficina" element={<RequireSection section="ai-control"><Suspense fallback={<div className="p-8">Cargando oficina…</div>}><AgentOffice /></Suspense></RequireSection>} />
+            <Route path="ai-control/senal/:id" element={<RequireSection section="ai-control"><AiControlSignalDetail /></RequireSection>} />
+            <Route path="ai-control/episodio/:id" element={<RequireSection section="ai-control"><AiControlEpisodeDetail /></RequireSection>} />
+            <Route path="ai-control/decisiones" element={<RequireSection section="ai-control"><AiControlDecisions /></RequireSection>} />
+            <Route path="ai-control/reglas" element={<RequireSection section="ai-control"><AiControlBusinessRules /></RequireSection>} />
+            <Route path="ai-control/avisos" element={<RequireSection section="admin"><AiControlNotifications /></RequireSection>} />
+            <Route path="ai-control/guia" element={<RequireSection section="ai-control"><AiControlGuide /></RequireSection>} />
+            <Route path="marginalidad" element={<RequireSection section="marginalidad"><Marginality /></RequireSection>} />
+            <Route path="marginalidad/:tipo/:id" element={<RequireSection section="marginalidad"><MarginEntity /></RequireSection>} />
+            <Route path="integrations" element={<RequireSection section="integrations"><DataEngineering /></RequireSection>} />
+            <Route path="import-guide" element={<RequireSection section="import-guide"><DataImportGuide /></RequireSection>} />
+            <Route path="powerbi" element={<RequireSection section="powerbi"><PowerBiMock /></RequireSection>} />
+            <Route path="libreria" element={<RequireSection section="libreria"><Libreria /></RequireSection>} />
+            <Route path="access-admin" element={<RequireSection section="admin"><AccessAdmin /></RequireSection>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

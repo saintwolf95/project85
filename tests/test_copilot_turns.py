@@ -44,7 +44,7 @@ class CopilotTurnTests(unittest.TestCase):
             with self.factory() as db:
                 yield db
 
-        self.user = SimpleNamespace(id=1, empresa_id=1)
+        self.user = SimpleNamespace(id=1, empresa_id=1, rol="admin")
         app = FastAPI()
         app.state.limiter = limiter
         app.include_router(router)

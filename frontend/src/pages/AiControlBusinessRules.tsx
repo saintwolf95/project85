@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useAccess } from '../context/useAccess';
 import { ArrowLeft, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { createBusinessRule, deleteBusinessRule, getBusinessRules, updateBusinessRule } from '../services/api';
 import type { BusinessRuleRecord } from '../services/api';
@@ -8,6 +9,7 @@ const today = new Date().toISOString().slice(0, 10);
 const empty = { clave: 'lead_time_dias', ambito_tipo: 'familia', ambito_id: '', valor_num: '', valor_texto: '', valor_json: '', vigente_desde: today, vigente_hasta: '' };
 
 export const AiControlBusinessRules = () => {
+  const { es_admin: isAdmin } = useAccess();
   const [rules, setRules] = useState<BusinessRuleRecord[]>([]);
   const [form, setForm] = useState(empty);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -48,7 +50,7 @@ export const AiControlBusinessRules = () => {
             <div className="flex gap-2"><button className="inline-flex flex-1 items-center justify-center gap-2 rounded-[10px] bg-[#0071e3] px-3 py-2.5 text-[13px] font-medium text-white"><Plus size={15} />{editingId ? 'Actualizar' : 'Guardar regla'}</button>{editingId && <button type="button" onClick={() => { setForm(empty); setEditingId(null); }} className="rounded-[10px] border border-black/[0.12] px-3 text-[13px]">Cancelar</button>}</div>
           </form>{error && <p className="mt-3 text-[13px] text-red-600">{error}</p>}
         </section>
-        <section className="mt-5 overflow-x-auto rounded-[20px] bg-white shadow-sm dark:bg-slate-900">{loading ? <Loader2 className="m-8 animate-spin" /> : <table className="w-full text-left text-[13px]"><thead className="border-b border-black/[0.08] text-[#6e6e73]"><tr><th className="p-4">Clave</th><th className="p-4">Ámbito</th><th className="p-4">Valor</th><th className="p-4">Vigencia</th><th className="p-4" /></tr></thead><tbody>{rules.map((rule) => <tr key={rule.id} className="border-b border-black/[0.06] dark:border-slate-800"><td className="p-4 font-medium">{rule.clave}</td><td className="p-4">{rule.ambito_tipo}{rule.ambito_id ? ` · ${rule.ambito_id}` : ''}</td><td className="p-4">{rule.valor_num ?? rule.valor_texto ?? rule.valor_json}</td><td className="p-4">{rule.vigente_desde}{rule.vigente_hasta ? ` — ${rule.vigente_hasta}` : ' — vigente'}</td><td className="flex gap-1 p-4"><button onClick={() => edit(rule)} className="rounded-[8px] p-2 text-[#0071e3] hover:bg-blue-50" aria-label="Editar regla"><Pencil size={15} /></button><button onClick={() => deleteBusinessRule(rule.id).then(load).catch(() => setError('No se pudo eliminar la regla.'))} className="rounded-[8px] p-2 text-red-600 hover:bg-red-50" aria-label="Eliminar regla"><Trash2 size={15} /></button></td></tr>)}</tbody></table>}</section>
+        <section className="mt-5 overflow-x-auto rounded-[20px] bg-white shadow-sm dark:bg-slate-900">{loading ? <Loader2 className="m-8 animate-spin" /> : <table className="w-full text-left text-[13px]"><thead className="border-b border-black/[0.08] text-[#6e6e73]"><tr><th className="p-4">Clave</th><th className="p-4">Ámbito</th><th className="p-4">Valor</th><th className="p-4">Vigencia</th><th className="p-4" /></tr></thead><tbody>{rules.map((rule) => <tr key={rule.id} className="border-b border-black/[0.06] dark:border-slate-800"><td className="p-4 font-medium">{rule.clave}</td><td className="p-4">{rule.ambito_tipo}{rule.ambito_id ? ` · ${rule.ambito_id}` : ''}</td><td className="p-4">{rule.valor_num ?? rule.valor_texto ?? rule.valor_json}</td><td className="p-4">{rule.vigente_desde}{rule.vigente_hasta ? ` — ${rule.vigente_hasta}` : ' — vigente'}</td><td className="flex gap-1 p-4"><button onClick={() => edit(rule)} className="rounded-[8px] p-2 text-[#0071e3] hover:bg-blue-50" aria-label="Editar regla"><Pencil size={15} /></button>{isAdmin && <button onClick={() => deleteBusinessRule(rule.id).then(load).catch(() => setError('No se pudo eliminar la regla.'))} className="rounded-[8px] p-2 text-red-600 hover:bg-red-50" aria-label="Eliminar regla"><Trash2 size={15} /></button>}</td></tr>)}</tbody></table>}</section>
       </div>
     </div>
   );

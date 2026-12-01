@@ -23,13 +23,15 @@ from ..copilot_service import (
 from ..models import Usuario, CopilotChat, CopilotMessage, CopilotTurn
 from ..copilot_evidence import tarjetas_visibles
 from ..api.deps import get_current_user
+from ..api.access import comprobar_secciones, requiere_seccion
 from ..core.rate_limit import limiter
 from .. import models
 from ..export_safety import spreadsheet_records
 from ..llm_gateway import reference_data
 from ..upload_validation import validate_reference_upload
 
-router = APIRouter(prefix="/copilot", tags=["copilot"])
+router = APIRouter(prefix="/copilot", tags=["copilot"], dependencies=[Depends(requiere_seccion("copilot"))])
+context_router = APIRouter(prefix="/copilot", tags=["copilot"], dependencies=[Depends(requiere_seccion("copilot", "ai-control"))])
 logger = logging.getLogger(__name__)
 MAX_CONTEXT_FILE_SIZE = 1_048_576
 MAX_CONTEXT_CHARS = 200_000
@@ -192,7 +194,7 @@ class CopilotCapabilitiesResponse(BaseModel):
     ventas_disponibles: bool
     abc_ventas_disponible: bool
 
-@router.get("/context")
+@context_router.get("/context")
 def get_context(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     empresa = db.query(models.Empresa).filter(models.Empresa.id == current_user.empresa_id).first()
     if not empresa:
@@ -215,7 +217,7 @@ def get_capabilities(db: Session = Depends(get_db), current_user: Usuario = Depe
         "abc_ventas_disponible": ventas_disponibles,
     }
 
-@router.put("/context")
+@context_router.put("/context")
 def update_context(payload: ContextoRequest, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     empresa = db.query(models.Empresa).filter(models.Empresa.id == current_user.empresa_id).first()
     if not empresa:
@@ -224,7 +226,7 @@ def update_context(payload: ContextoRequest, db: Session = Depends(get_db), curr
     db.commit()
     return {"success": True}
 
-@router.post("/context/upload")
+@context_router.post("/context/upload")
 async def upload_context_document(file: UploadFile = File(...), db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     raw_filename = file.filename or "documento"
     if file.size and file.size > MAX_CONTEXT_FILE_SIZE:
@@ -557,6 +559,8 @@ def copilot_chat(request: Request, payload: ChatRequest, db: Session = Depends(g
                 "history": [ChatMessage(role="user", content=prompt.contenido)],
                 "model_preference": refresh["modelo"], "libreria_doc_ids": refresh["documentos"],
             })
+        if payload.libreria_doc_ids:
+            comprobar_secciones(current_user, db, "libreria")
         chat, user_msg_db, turn = _reserve_copilot_question(db, payload, current_user.id)
         chat_id, user_message_id = chat.id, user_msg_db.id
         if turn is not None and turn.respuesta_id is not None:

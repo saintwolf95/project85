@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Boolean, ForeignKey, Date, DateTime, Text, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Float, Boolean, ForeignKey, Date, DateTime, Text, UniqueConstraint, JSON, func
 from sqlalchemy.orm import declarative_base, relationship
 from datetime import datetime
 
@@ -21,6 +21,23 @@ class Usuario(Base):
     rol = Column(String, default="user")
 
     empresa = relationship("Empresa")
+
+
+class UsuarioPermisos(Base):
+    __tablename__ = "usuario_permisos"
+    usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True)
+    secciones = Column(JSON, nullable=False)
+
+
+class UsuarioPermisosEvento(Base):
+    __tablename__ = "usuario_permisos_eventos"
+    id = Column(Integer, primary_key=True)
+    empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=False)
+    actor_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
+    anterior = Column(JSON, nullable=False)
+    nuevo = Column(JSON, nullable=False)
+    creado_en = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class UsuarioOnboarding(Base):

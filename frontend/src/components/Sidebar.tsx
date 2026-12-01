@@ -1,6 +1,7 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, BarChart3, TrendingUp, Bot, Database, LogOut, Sun, Moon, FileSpreadsheet, X, Power, BookOpen, BadgeEuro, ShoppingCart } from 'lucide-react';
+import { LayoutDashboard, BarChart3, TrendingUp, Bot, Database, LogOut, Sun, Moon, FileSpreadsheet, X, Power, BookOpen, BadgeEuro, ShoppingCart, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/useAuth';
+import { useAccess } from '../context/useAccess';
 import { useTheme } from '../context/useTheme';
 import { VERSION_APP } from '../config/version';
 
@@ -10,8 +11,8 @@ interface SidebarProps {
 }
 
 export const Sidebar = ({ isOpen, onClose }: SidebarProps) => {
-  const { logout, session } = useAuth();
-  const rol = session?.user?.user_metadata?.rol || 'admin';
+  const { logout } = useAuth();
+  const profile = useAccess();
   const { theme, toggleTheme } = useTheme();
 
   const links = [
@@ -26,7 +27,9 @@ export const Sidebar = ({ isOpen, onClose }: SidebarProps) => {
     { to: '/import-guide', icon: FileSpreadsheet, label: 'Guía de Importación' },
     { to: '/libreria', icon: BookOpen, label: 'LibrerIA' },
     { to: '/powerbi', icon: BarChart3, label: 'Power BI Services' },
-  ];
+    { to: '/access-admin', icon: ShieldCheck, label: 'Usuarios y permisos' },
+  ].filter(link => link.to === '/access-admin'
+    ? profile.es_admin : profile.secciones.includes(link.to.slice(1) || 'dashboard'));
 
   return (
     <>
@@ -53,7 +56,7 @@ export const Sidebar = ({ isOpen, onClose }: SidebarProps) => {
           </button>
         </div>
       
-      <nav className="flex-1 py-6 px-4 space-y-2">
+      <nav className="flex-1 min-h-0 overflow-y-auto py-6 px-4 space-y-2">
         {links.map((link) => (
           <NavLink
             key={link.to}
@@ -79,7 +82,7 @@ export const Sidebar = ({ isOpen, onClose }: SidebarProps) => {
 
       <div className="p-4 border-t border-slate-200 dark:border-slate-800">
         <div className="mb-3 px-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">
-          Sesión ({rol})
+          Sesión ({profile.es_admin ? 'Administrador' : 'Cliente'})
         </div>
         
         <button 

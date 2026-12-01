@@ -68,7 +68,7 @@ class CopilotPostgresTest(unittest.TestCase):
         app.state.limiter = limiter
         app.include_router(router)
         app.dependency_overrides[database.get_db] = get_db
-        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=1, empresa_id=1)
+        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=1, empresa_id=1, rol="admin")
         entered, release = Event(), Event()
 
         def analyze(**_):

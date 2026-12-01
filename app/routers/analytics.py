@@ -11,6 +11,7 @@ from .. import schemas, services
 from ..dashboard_service import build_executive_dashboard
 from ..models import Usuario
 from ..api.deps import get_current_user
+from ..api.access import requiere_seccion
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
 MAX_INVENTORY_ANALYTICS_LIMIT = 20_000
@@ -56,7 +57,7 @@ def _sales_explorer_filters(empresa_id: int, fecha_desde: Optional[date], fecha_
     return " AND ".join(where), params
 
 
-@router.get("/sales-explorer")
+@router.get("/sales-explorer", dependencies=[Depends(requiere_seccion("sales"))])
 def get_sales_explorer(
     page: int = Query(1, ge=1), limit: int = Query(50, ge=1, le=MAX_SALES_EXPLORER_LIMIT),
     fecha_desde: Optional[date] = Query(None), fecha_hasta: Optional[date] = Query(None),
@@ -118,7 +119,7 @@ def get_sales_explorer(
     }
 
 
-@router.get("/sales-explorer/options")
+@router.get("/sales-explorer/options", dependencies=[Depends(requiere_seccion("sales"))])
 def get_sales_explorer_options(current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
     """Opciones de filtros de baja cardinalidad; artículo y cliente se buscan por texto."""
     options = {}
@@ -141,7 +142,7 @@ def get_sales_explorer_options(current_user: Usuario = Depends(get_current_user)
             "fecha_max": str(coverage["fecha_max"]) if coverage["fecha_max"] else None}
 
 
-@router.get("/dashboard-executive")
+@router.get("/dashboard-executive", dependencies=[Depends(requiere_seccion("dashboard"))])
 def get_executive_dashboard(
     period: str = Query("fytd", pattern="^(fytd|90d|30d)$"),
     familia: Optional[str] = Query(None),
@@ -156,7 +157,7 @@ def get_executive_dashboard(
         db, current_user.empresa_id, period, familia, marca, familia_marca, seccion, breakdown
     )
 
-@router.get("/inventory-abc", response_model=schemas.InventoryAnalyticsResponse)
+@router.get("/inventory-abc", response_model=schemas.InventoryAnalyticsResponse, dependencies=[Depends(requiere_seccion("inventory", "forecast"))])
 def get_inventory_abc(
     page: int = Query(1, ge=1),
     limit: int = Query(50, ge=1, le=MAX_INVENTORY_ANALYTICS_LIMIT),
@@ -200,7 +201,7 @@ class AIInsight(BaseModel):
     sugerencia: str
     tipo: str
 
-@router.get("/insights", response_model=List[AIInsight])
+@router.get("/insights", response_model=List[AIInsight], dependencies=[Depends(requiere_seccion("ai-control"))])
 def get_ai_insights(
     abc_class: Optional[str] = Query(None),
     familia: Optional[str] = Query(None),
@@ -261,7 +262,7 @@ def get_ai_insights(
 
     return insights[:3]
 
-@router.get("/dashboard-kpis", response_model=schemas.DashboardKPIsResponse)
+@router.get("/dashboard-kpis", response_model=schemas.DashboardKPIsResponse, dependencies=[Depends(requiere_seccion("inventory"))])
 def get_dashboard_kpis(
     abc_class: Optional[str] = Query(None),
     familia: Optional[str] = Query(None),
@@ -337,7 +338,7 @@ from zoneinfo import ZoneInfo
 from ..models import Producto, VentaHistorica
 from fastapi import HTTPException
 
-@router.get("/product-history/{producto_id}", response_model=schemas.ProductHistoryResponse)
+@router.get("/product-history/{producto_id}", response_model=schemas.ProductHistoryResponse, dependencies=[Depends(requiere_seccion("inventory"))])
 def get_product_history(
     producto_id: int,
     current_user: Usuario = Depends(get_current_user),

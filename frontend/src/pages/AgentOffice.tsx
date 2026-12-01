@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, ArrowUpRight, Bell, History, Mail, Volume2 } from 'lucide-react';
 import { useAgentExecution } from '../hooks/useAgentExecution';
-import { useAuth } from '../context/useAuth';
+import { useAccess } from '../context/useAccess';
 import { useTheme } from '../context/useTheme';
 import { downloadOfficeVivaDeadInventory, getAgentExecutionHistory, getOfficeVivaData, getOfficeVivaDrill, notifyAgentProductManager, runAgentAnalysis, searchOfficeVivaArticles, updateAgentDecision, updateAgentDecisionStep, updateOfficeVivaAlert, updateOfficeVivaDeadStockAlert } from '../services/api';
 import type { AgentExecutionHistory, OfficeVivaFilters } from '../services/api';
@@ -64,7 +64,7 @@ const playTone = (frequency: number) => {
 
 export const AgentOffice = () => {
   const { execution } = useAgentExecution();
-  const { session } = useAuth();
+  const { es_admin: isAdmin } = useAccess();
   const { theme } = useTheme();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -78,9 +78,8 @@ export const AgentOffice = () => {
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem('office-sound') === 'true');
   const [browserNotifications, setBrowserNotifications] = useState(() => localStorage.getItem('office-browser-notifications') === 'true' && Notification.permission === 'granted');
   const previousRunStateRef = useRef<string | null>(null);
-  const userRole = String(session?.user.app_metadata?.rol || session?.user.user_metadata?.rol || 'admin').toLowerCase();
-  const canRun = userRole === 'admin';
-  const readOnly = isScreenMode || ['direccion', 'dirección'].includes(userRole);
+  const canRun = isAdmin;
+  const readOnly = isScreenMode || !isAdmin;
   const officeStateSnapshot = JSON.stringify({
     stage: execution?.etapa ?? '',
     agents: execution?.agentes ?? {},

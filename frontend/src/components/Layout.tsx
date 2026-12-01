@@ -2,9 +2,11 @@ import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { UserCircle, Menu } from 'lucide-react';
 import { useState } from 'react';
+import { useAccess } from '../context/useAccess';
 
 export const Layout = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const profile = useAccess();
 
   return (
     <div className="h-screen flex bg-slate-50 dark:bg-brand-dark transition-colors overflow-hidden">
@@ -21,14 +23,14 @@ export const Layout = () => {
             </button>
             <div>
               <h2 className="text-slate-500 dark:text-slate-400 text-xs md:text-sm">Empresa Activa</h2>
-              <p className="text-slate-900 dark:text-white font-semibold text-sm md:text-base">Logística Global Solutions (DEMO)</p>
+              <p className="text-slate-900 dark:text-white font-semibold text-sm md:text-base">{profile.empresa}</p>
             </div>
           </div>
           
           <div className="flex items-center gap-4">
             <div className="text-right">
-              <p className="text-sm font-medium text-slate-900 dark:text-white">Admin</p>
-              <p className="text-xs text-brand-blue dark:text-brand-cyan">admin@supplychain.ai</p>
+              <p className="text-sm font-medium text-slate-900 dark:text-white">{profile.nombre}</p>
+              <p className="text-xs text-brand-blue dark:text-brand-cyan">{profile.email}</p>
             </div>
             <UserCircle size={36} className="text-slate-400" />
           </div>

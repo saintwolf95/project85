@@ -3,9 +3,10 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Usuario, AgentSettings
 from ..api.deps import get_current_user
+from ..api.access import requiere_seccion
 from ..schemas import AgentSettingsResponse, AgentSettingsUpdate
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(requiere_seccion("ai-control"))])
 
 @router.get("/agent-settings", response_model=AgentSettingsResponse)
 def get_agent_settings(current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):

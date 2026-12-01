@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import { useAccess } from '../context/useAccess';
 import { api, getCopilotChats, getCopilotChatHistory, deleteCopilotChat, renameCopilotChat, getBusinessContext, updateBusinessContext, uploadBusinessDocument, getLibreriaDocuments, getCopilotCapabilities } from '../services/api';
 import type { CopilotCapabilities, CopilotChat, CopilotMessage, CopilotPendingTurn, CopilotResultView, LibreriaDocument } from '../services/api';
 import { CopilotFiscalCards, CopilotFiscalIntro, CopilotResultCards, CopilotResultMeta, CopilotResultTables } from '../components/copilot/CopilotResult';
@@ -377,6 +378,7 @@ const ThinkingIndicator = () => {
 };
 
 export const AiCopilot = () => {
+  const canUseLibrary = useAccess().secciones.includes('libreria');
   const [chats, setChats] = useState<CopilotChat[]>([]);
   const [currentChatId, setCurrentChatId] = useState<number | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -507,8 +509,11 @@ export const AiCopilot = () => {
 
   // Cargar documentos LibrerIA disponibles
   useEffect(() => {
-    getLibreriaDocuments().then(setLibDocs).catch(console.error);
-  }, []);
+    if (!canUseLibrary) return;
+    let active = true;
+    getLibreriaDocuments().then(docs => { if (active) setLibDocs(docs); }).catch(console.error);
+    return () => { active = false; };
+  }, [canUseLibrary]);
 
   useEffect(() => {
     let cancelled = false;
@@ -625,7 +630,7 @@ export const AiCopilot = () => {
     setChatError(null);
 
     const turn = retry?.turn ?? {
-      request_id: crypto.randomUUID(), model_preference: modelPreference, libreria_doc_ids: [...selectedLibDocIds],
+      request_id: crypto.randomUUID(), model_preference: modelPreference, libreria_doc_ids: canUseLibrary ? [...selectedLibDocIds] : [],
       refresh_message_id: refreshMessageId,
     };
     const userMessage: Message = { id: retry?.id ?? turn.request_id, role: 'user', content: userText, timestamp: retry?.timestamp ?? now(), turn };
@@ -925,7 +930,7 @@ export const AiCopilot = () => {
         </div>
 
         {/* LibrerIA Panel en sidebar */}
-        {libDocs.length > 0 && (
+        {canUseLibrary && libDocs.length > 0 && (
           <div className="border-t border-slate-200 dark:border-slate-800">
             <button
               onClick={() => setShowLibPanel(!showLibPanel)}
@@ -977,7 +982,7 @@ export const AiCopilot = () => {
               <span className="flex items-center gap-1 rounded-full bg-[#0071e3]/10 px-2.5 py-1 text-[11px] font-medium text-[#0071e3] dark:bg-brand-cyan/10 dark:text-brand-cyan">
                 {activeModel.icon} {activeModel.label} ({activeModel.sublabel})
               </span>
-              {selectedLibDocIds.length > 0 && (
+              {canUseLibrary && selectedLibDocIds.length > 0 && (
                 <span className="flex items-center gap-1 text-xs font-normal px-2 py-0.5 rounded-full border bg-cyan-50 dark:bg-cyan-500/10 border-cyan-200 dark:border-cyan-500/30 text-cyan-600 dark:text-cyan-400">
                   <Library size={11} /> {selectedLibDocIds.length} doc{selectedLibDocIds.length > 1 ? 's' : ''} activo{selectedLibDocIds.length > 1 ? 's' : ''}
                 </span>

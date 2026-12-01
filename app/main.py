@@ -21,7 +21,7 @@ load_dotenv()
 
 from . import models, seed_data
 from .database import engine, engine_ro, get_db, SessionLocal, IS_POSTGRES
-from .routers import analytics, copilot, data_import, inventory, settings, agents, libreria, margin
+from .routers import access, analytics, copilot, data_import, inventory, settings, agents, libreria, margin
 
 logger = logging.getLogger(__name__)
 ALLOW_SCHEMA_INIT = os.getenv("ALLOW_SCHEMA_INIT", "false" if IS_PRODUCTION else "true").strip().lower() in {"1", "true", "yes"}
@@ -264,6 +264,23 @@ def ensure_copilot_schema() -> None:
             connection.execute(text("ALTER TABLE copilot_chats ADD COLUMN contexto_analitico TEXT NOT NULL DEFAULT '{}'"))
             logger.info("[STARTUP] Contexto analítico persistente del Copilot inicializado.")
 
+def ensure_access_schema() -> None:
+    from sqlalchemy import text
+
+    with engine.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SELECT pg_advisory_xact_lock(409247, 2)"))
+        models.UsuarioPermisos.__table__.create(bind=connection, checkfirst=True)
+        models.UsuarioPermisosEvento.__table__.create(bind=connection, checkfirst=True)
+        if connection.dialect.name == "postgresql":
+            # Supabase can grant API roles access to new public tables by default.
+            connection.execute(text("ALTER TABLE usuario_permisos ENABLE ROW LEVEL SECURITY"))
+            connection.execute(text("ALTER TABLE usuario_permisos_eventos ENABLE ROW LEVEL SECURITY"))
+            connection.execute(text("REVOKE ALL ON usuario_permisos, usuario_permisos_eventos FROM PUBLIC"))
+            for role in connection.execute(text("SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')")).scalars():
+                connection.execute(text(f"REVOKE ALL ON usuario_permisos, usuario_permisos_eventos FROM {role}"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Tabla aditiva necesaria también cuando producción omite create_all.
@@ -275,6 +292,7 @@ async def lifespan(app: FastAPI):
     models.AgentNotificationRecipient.__table__.create(bind=engine, checkfirst=True)
     models.AgentNotificationLog.__table__.create(bind=engine, checkfirst=True)
     ensure_copilot_schema()
+    ensure_access_schema()
     from .shared_sales_materialized import ciclo_materializacion
     shared_sales_task = asyncio.create_task(ciclo_materializacion(SessionLocal))
     daily_task = None
@@ -373,7 +391,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="API de Supply Chain",
     description="Backend Multi-Tenant con FastAPI y SQLite in-memory",
-    version="2.16.0",
+    version="2.17.0",
     lifespan=lifespan,
     docs_url=None if IS_PRODUCTION else "/docs",
     redoc_url=None if IS_PRODUCTION else "/redoc",
@@ -465,6 +483,8 @@ CORS_ORIGINS = [
 if "*" in CORS_ORIGINS:
     raise RuntimeError("CORS_ORIGINS no puede contener '*' cuando se usan credenciales.")
 
+app.include_router(access.router, prefix="/api/v1")
+app.include_router(copilot.context_router, prefix="/api/v1")
 app.include_router(analytics.router, prefix="/api/v1")
 app.include_router(copilot.router, prefix="/api/v1")
 app.include_router(inventory.router, prefix="/api/v1")
@@ -506,7 +526,7 @@ app = CORSMiddleware(
     app=app,
     allow_origins=CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 

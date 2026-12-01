@@ -9,6 +9,7 @@ import io
 
 from ..database import get_db
 from ..api.deps import get_current_user
+from ..api.access import requiere_seccion
 from ..models import LibreriaDocumento, Usuario
 from ..schemas import LibreriaDocumentoResponse, LibreriaChatRequest, LibreriaChatResponse
 from ..llm_gateway import create_completion, get_openai_client, reference_data
@@ -16,7 +17,7 @@ from ..upload_validation import validate_reference_upload
 from ..core.rate_limit import limiter
 from ..llm_usage import record_llm_usage
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(requiere_seccion("libreria"))])
 logger = logging.getLogger(__name__)
 MAX_LIBRERIA_FILE_SIZE = 1_048_576
 MAX_LIBRERIA_TEXT_CHARS = 200_000

@@ -24,7 +24,6 @@ with patch.dict(os.environ, {"DATABASE_URL": "", "DATABASE_RO_URL": "", "SUPABAS
     from app.core.rate_limit import limiter
     from app.routers.copilot import router
     from app.routers.data_import import router as import_router, DATASET_CONFIG
-    from app.api.deps import get_current_active_admin
 
 
 class CopilotMultidimensionalEndpointTests(unittest.TestCase):
@@ -51,7 +50,7 @@ class CopilotMultidimensionalEndpointTests(unittest.TestCase):
                 yield session
 
         app.dependency_overrides[database.get_db] = db_override
-        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=1, empresa_id=7)
+        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=1, empresa_id=7, rol="admin")
         with patch.object(database, "SessionLocalRO", factory), patch("app.copilot_context.construir_resumen_operativo", return_value=""):
             with TestClient(app) as client:
                 response = client.post("/api/v1/copilot/chat", json={"history": [{"role": "user", "content": "Dame un resumen de ventas desde 01/05/2026 hasta 31/05/2026 con clientes, secciones y top 10 productos"}]})
@@ -89,7 +88,7 @@ class CopilotMultidimensionalEndpointTests(unittest.TestCase):
             with factory() as session:
                 yield session
         app.dependency_overrides[database.get_db] = db_override
-        app.dependency_overrides[get_current_active_admin] = lambda: SimpleNamespace(id=1, empresa_id=7, rol="admin")
+        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=1, empresa_id=7, rol="admin")
         def archivo(importe):
             salida = io.StringIO()
             writer = csv.writer(salida)

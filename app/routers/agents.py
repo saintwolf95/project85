@@ -15,6 +15,7 @@ import logging
 from ..database import get_db
 from ..models import AgentDecision, AgentDecisionStep, AgentEpisode, AgentSettings, AgentInsights, AgentNotificationLog, AgentNotificationRecipient, AgentSignal, AgentSignalFeedback, AgentSignalLink, Empresa, EmpresaReglaNegocio, Producto, Usuario, UsuarioOnboarding, UsuarioOnboardingEvento
 from ..api.deps import get_current_user, get_current_active_admin
+from ..api.access import requiere_seccion
 from ..schemas import AgentDecisionCreateRequest, AgentDecisionStepUpdateRequest, AgentDecisionUpdateRequest, AgentDiscardRequest, AgentInsightResponse, AgentInvestigationRequest, AgentNotificationRecipientRequest, AgentOfficeAlertActionRequest, AgentSignalFeedbackRequest, BusinessRuleRequest, OnboardingProgressRequest
 from ..agents_service import ensure_daily_agent_insight, execute_agents_workflow, get_daily_agent_insight
 from ..agent_metrics import build_agent_dossier, build_agent_followups, build_company_data_readiness
@@ -26,7 +27,7 @@ from ..business_rules import ensure_no_overlap, validate_rule_payload
 from ..agent_execution import ExecutionBusy, read_execution, read_execution_history
 from ..office_viva_service import DEAD_STOCK_DETECTOR, build_office_viva_data, dead_inventory_rows, office_filter_options, office_viva_drill
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(requiere_seccion("ai-control"))])
 logger = logging.getLogger(__name__)
 MAX_AGENT_INSIGHTS_HISTORY = 100
 MAX_AGENT_CHAT_MESSAGES = 100
@@ -182,7 +183,7 @@ def list_business_rules(current_user: Usuario = Depends(get_current_user), db: S
 
 
 @router.post("/agents/business-rules")
-def create_business_rule(payload: BusinessRuleRequest, current_user: Usuario = Depends(get_current_active_admin), db: Session = Depends(get_db)):
+def create_business_rule(payload: BusinessRuleRequest, current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
     try:
         validate_rule_payload(payload.clave, payload.ambito_tipo, payload.ambito_id, payload.valor_num, payload.valor_texto, payload.valor_json)
         if payload.vigente_hasta and payload.vigente_hasta < payload.vigente_desde:
@@ -199,7 +200,7 @@ def create_business_rule(payload: BusinessRuleRequest, current_user: Usuario = D
 
 
 @router.patch("/agents/business-rules/{rule_id}")
-def update_business_rule(rule_id: int, payload: BusinessRuleRequest, current_user: Usuario = Depends(get_current_active_admin), db: Session = Depends(get_db)):
+def update_business_rule(rule_id: int, payload: BusinessRuleRequest, current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
     rule = db.query(EmpresaReglaNegocio).filter(
         EmpresaReglaNegocio.id == rule_id,
         EmpresaReglaNegocio.empresa_id == current_user.empresa_id,
@@ -564,7 +565,7 @@ def create_decision(request: Request, payload: AgentDecisionCreateRequest, curre
 
 @router.patch("/agents/decisions/{decision_id}")
 @limiter.limit("20/minute")
-def update_decision(request: Request, decision_id: int, payload: AgentDecisionUpdateRequest, current_user: Usuario = Depends(get_current_active_admin), db: Session = Depends(get_db)):
+def update_decision(request: Request, decision_id: int, payload: AgentDecisionUpdateRequest, current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
     decision = _decision_or_404(db, current_user.empresa_id, decision_id)
     for field in ("estado", "responsable", "metrica_objetivo", "valor_objetivo", "horizonte_fecha", "resultado_texto"):
         value = getattr(payload, field)
@@ -585,7 +586,7 @@ def list_decision_steps(decision_id: int, current_user: Usuario = Depends(get_cu
 
 
 @router.patch("/agents/decisions/{decision_id}/steps/{step_id}")
-def update_decision_step(decision_id: int, step_id: int, payload: AgentDecisionStepUpdateRequest, current_user: Usuario = Depends(get_current_active_admin), db: Session = Depends(get_db)):
+def update_decision_step(decision_id: int, step_id: int, payload: AgentDecisionStepUpdateRequest, current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
     decision = _decision_or_404(db, current_user.empresa_id, decision_id)
     step = db.query(AgentDecisionStep).filter(AgentDecisionStep.id == step_id, AgentDecisionStep.empresa_id == current_user.empresa_id, AgentDecisionStep.decision_id == decision.id).first()
     if not step:

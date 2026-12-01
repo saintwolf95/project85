@@ -4,13 +4,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from ..api.deps import get_current_user
+from ..api.access import requiere_seccion
 from ..core.rate_limit import limiter
 from ..database import get_db
 from ..margin_service import bridge, concentration, entity_series, margin_detail, overview
 from ..models import AgentEpisode, AgentInsights, AgentSignal, Usuario
 
 
-router = APIRouter(prefix="/margin", tags=["Marginalidad"])
+router = APIRouter(prefix="/margin", tags=["Marginalidad"], dependencies=[Depends(requiere_seccion("marginalidad"))])
 MARGIN_DETECTORS = {"erosion_mgd_familia", "erosion_mgd_cliente", "erosion_mgd_comercial", "venta_bajo_coste", "margen_bajo_objetivo", "concentracion_margen", "dispersion_precio_sku", "precio_volumen_familia"}
 
 

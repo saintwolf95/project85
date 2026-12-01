@@ -263,6 +263,15 @@ def ensure_copilot_schema() -> None:
         if "contexto_analitico" not in columnas:
             connection.execute(text("ALTER TABLE copilot_chats ADD COLUMN contexto_analitico TEXT NOT NULL DEFAULT '{}'"))
             logger.info("[STARTUP] Contexto analítico persistente del Copilot inicializado.")
+        if connection.dialect.name == "postgresql":
+            # El aislamiento por usuario/empresa se aplica en FastAPI, no en la Data API.
+            tablas_privadas = ("copilot_chats", "copilot_messages", "copilot_turns")
+            for tabla in tablas_privadas:
+                connection.execute(text(f"ALTER TABLE {tabla} ENABLE ROW LEVEL SECURITY"))
+            tablas_sql = ", ".join(tablas_privadas)
+            connection.execute(text(f"REVOKE ALL ON TABLE {tablas_sql} FROM PUBLIC"))
+            for rol in connection.execute(text("SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')")).scalars():
+                connection.execute(text(f"REVOKE ALL ON TABLE {tablas_sql} FROM {rol}"))
 
 def ensure_access_schema() -> None:
     from sqlalchemy import text
@@ -391,7 +400,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="API de Supply Chain",
     description="Backend Multi-Tenant con FastAPI y SQLite in-memory",
-    version="2.17.0",
+    version="2.18.0",
     lifespan=lifespan,
     docs_url=None if IS_PRODUCTION else "/docs",
     redoc_url=None if IS_PRODUCTION else "/redoc",

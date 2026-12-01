@@ -302,14 +302,17 @@ def extract_signed_sql_export(content: str) -> tuple[str, bool, dict[str, Any]] 
         return None
     return sql_query, trusted_query, query_params
 
-def cleanup_old_chats(db: Session, usuario_id: int):
+def copilot_chat_cutoff():
     from datetime import datetime, timedelta
+    return datetime.utcnow() - timedelta(days=30)
+
+
+def cleanup_old_chats(db: Session, usuario_id: int):
     from .models import CopilotChat
-    thirty_days_ago = datetime.utcnow() - timedelta(days=30)
     try:
         chats = db.query(CopilotChat).filter(
             CopilotChat.usuario_id == usuario_id,
-            CopilotChat.actualizado_en < thirty_days_ago
+            CopilotChat.actualizado_en < copilot_chat_cutoff()
         ).order_by(CopilotChat.id).with_for_update(skip_locked=True).limit(100).all()
         # El borrado ORM activa la relación delete-orphan; un DELETE masivo
         # ignora esa cascada y falla con las claves foráneas existentes.

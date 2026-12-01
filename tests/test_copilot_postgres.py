@@ -44,6 +44,8 @@ class CopilotPostgresTest(unittest.TestCase):
         self.addCleanup(engine.dispose)
         for table in (models.Empresa, models.Usuario, models.CopilotChat, models.CopilotMessage):
             table.__table__.create(engine)
+        with engine.begin() as conn:
+            conn.execute(text("GRANT SELECT ON copilot_chats, copilot_messages TO PUBLIC"))
         Session = sessionmaker(bind=engine, autoflush=False)
         with Session.begin() as db:
             db.add(models.Empresa(id=1, nombre="QA local"))
@@ -59,6 +61,15 @@ class CopilotPostgresTest(unittest.TestCase):
             for startup in startups:
                 startup.result(10)
         self.assertTrue(inspect(engine).has_table("copilot_turns"))
+        with engine.connect() as conn:
+            for table in ("copilot_chats", "copilot_messages", "copilot_turns"):
+                rls, grants = conn.execute(text("""
+                    SELECT c.relrowsecurity,
+                           EXISTS (SELECT 1 FROM aclexplode(c.relacl) AS acl WHERE acl.grantee = 0)
+                    FROM pg_class c WHERE c.oid = to_regclass(:nombre)
+                """), {"nombre": table}).one()
+                self.assertTrue(rls)
+                self.assertFalse(grants)
 
         def get_db():
             with Session() as session:

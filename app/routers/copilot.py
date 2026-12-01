@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, Request, UploadFile, File, HTTPException
-from sqlalchemy import and_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, OperationalError
 from pydantic import BaseModel, Field
@@ -13,6 +13,7 @@ from ..database import get_db
 from ..copilot_service import (
     process_copilot_chat,
     cleanup_old_chats,
+    copilot_chat_cutoff,
     extract_signed_report_artifact,
     extract_signed_sql_export,
     encode_report_artifact,
@@ -279,13 +280,30 @@ async def upload_context_document(file: UploadFile = File(...), db: Session = De
         logger.error(f"[COPILOT UPLOAD] Error processing file {raw_filename}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Error procesando el archivo. Comprueba que el formato sea correcto.")
 
+def _chats_legibles(db: Session, current_user: Usuario):
+    propios = CopilotChat.usuario_id == current_user.id
+    alcance = propios
+    if current_user.rol == "admin":
+        alcance = or_(propios, and_(
+            Usuario.empresa_id == current_user.empresa_id,
+            Usuario.rol != "admin",
+            CopilotChat.actualizado_en >= copilot_chat_cutoff(),
+        ))
+    # Esta consulta solo autoriza lectura. Las mutaciones y exportaciones mantienen el filtro por propietario.
+    return db.query(CopilotChat, Usuario.nombre).join(CopilotChat.usuario).filter(alcance)
+
+
 @router.get("/chats")
 def get_chats(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     cleanup_old_chats(db, current_user.id)
-    chats = db.query(CopilotChat).filter(
-        CopilotChat.usuario_id == current_user.id
-    ).order_by(CopilotChat.actualizado_en.desc()).limit(MAX_CHAT_LIST).all()
-    return [{"id": c.id, "titulo": c.titulo, "actualizado_en": c.actualizado_en} for c in chats]
+    chats = _chats_legibles(db, current_user).order_by(
+        CopilotChat.actualizado_en.desc().nulls_last(), CopilotChat.id.desc(),
+    ).limit(MAX_CHAT_LIST).all()
+    return [
+        {"id": chat.id, "titulo": chat.titulo, "actualizado_en": chat.actualizado_en,
+         **({"nombre_usuario": nombre or "Usuario"} if chat.usuario_id != current_user.id else {})}
+        for chat, nombre in chats
+    ]
 
 @router.post("/chats")
 def create_chat(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
@@ -300,10 +318,11 @@ def get_chat_history(chat_id: int, structured: bool = False, db: Session = Depen
     # El historial es persistencia de la aplicacion, no una consulta analitica
     # generada por la IA. Leerlo con la sesion normal evita depender de grants
     # RO sobre tablas de chat creadas despues de configurar DATABASE_RO_URL.
-    chat = db.query(CopilotChat).filter(CopilotChat.id == chat_id, CopilotChat.usuario_id == current_user.id).first()
-    if not chat:
-        from fastapi import HTTPException
+    acceso = _chats_legibles(db, current_user).filter(CopilotChat.id == chat_id).first()
+    if acceso is None:
         raise HTTPException(status_code=404, detail="Chat no encontrado")
+    chat, _ = acceso
+    propio = chat.usuario_id == current_user.id
     mensajes = db.query(CopilotMessage, CopilotTurn).outerjoin(CopilotTurn, and_(
         CopilotTurn.pregunta_id == CopilotMessage.id,
         CopilotTurn.chat_id == chat.id,
@@ -315,11 +334,13 @@ def get_chat_history(chat_id: int, structured: bool = False, db: Session = Depen
     history = []
     for message, turn in mensajes:
         item = {"id": message.id, "role": message.rol, "content": message.contenido, "creado_en": _fecha_mensaje_api(message.creado_en)}
-        if structured and message.rol == "assistant":
+        if (structured or not propio) and message.rol == "assistant":
             item["content"], vista = _presentar_resultado(message.contenido)
+            if not propio:
+                item["content"] = PRESENTATION_MARKER_PATTERN.sub("", item["content"]).strip()
             if vista:
-                item["resultado"] = vista
-        if turn is not None:
+                item["resultado"] = vista if propio else {**vista, "actualizable": False}
+        if propio and turn is not None:
             item["request_id"] = turn.request_id
             if turn.respuesta_id is None:
                 item["pending_turn"] = {"request_id": turn.request_id, **_opciones_publicas(json.loads(turn.opciones))}

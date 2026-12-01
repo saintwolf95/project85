@@ -3,7 +3,7 @@ import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from threading import Event
@@ -54,6 +54,65 @@ class CopilotTurnTests(unittest.TestCase):
         self.enterContext(patch.object(limiter, "enabled", False))
         self.client = self.enterContext(TestClient(app))
         self.question = {"request_id": str(uuid4()), "history": [{"role": "user", "content": "Ventas del mes"}], "model_preference": "sol", "libreria_doc_ids": []}
+
+    def test_historial_administrativo_etiqueta_a_gerencia_y_es_solo_lectura(self):
+        recent = datetime.utcnow()
+        report = encode_report_artifact({
+            "type": "informe_ejecutivo", "vista": {"version": 1, "bloques": []},
+            "repetir": {"pregunta_id": 21},
+        })
+        with self.factory() as db:
+            db.get(models.Usuario, 1).rol = "admin"
+            db.get(models.Usuario, 2).nombre = "Gerencia"
+            db.add(models.Empresa(id=2, nombre="Otra empresa"))
+            db.add_all([
+                models.Usuario(id=3, empresa_id=2, email="otra@example.invalid", supabase_uid="otra", nombre="Otra"),
+                models.Usuario(id=4, empresa_id=1, email="admin2@example.invalid", supabase_uid="admin2", nombre="Otro admin", rol="admin"),
+            ])
+            for chat_id, owner, when in ((10, 1, recent), (20, 2, recent), (30, 3, recent),
+                                         (40, 4, recent), (50, 2, recent - timedelta(days=31))):
+                db.add(models.CopilotChat(id=chat_id, usuario_id=owner, titulo=f"Chat {chat_id}", actualizado_en=when))
+            db.add_all([
+                models.CopilotMessage(id=21, chat_id=20, rol="user", contenido="¿Cuánto vendimos?"),
+                models.CopilotMessage(id=22, chat_id=20, rol="assistant", contenido="Tu respuesta.\n\n" + report),
+                models.CopilotTurn(usuario_id=2, request_id=str(uuid4()), chat_id=20, pregunta_id=21,
+                                   opciones='{"model_preference":"sol","libreria_doc_ids":[13]}'),
+            ])
+            db.commit()
+        chats = self.client.get("/copilot/chats").json()
+        self.assertEqual([chat["id"] for chat in chats], [20, 10])
+        self.assertEqual(chats[0]["nombre_usuario"], "Gerencia")
+        self.assertNotIn("nombre_usuario", chats[1])
+        history = self.client.get("/copilot/chats/20").json()
+        self.assertEqual([msg["content"] for msg in history], ["¿Cuánto vendimos?", "Tu respuesta."])
+        self.assertFalse(history[1]["resultado"]["actualizable"])
+        self.assertNotIn("pending_turn", history[0])
+        self.assertNotIn("request_id", history[0])
+        for chat in (30, 40, 50):
+            self.assertEqual(self.client.get(f"/copilot/chats/{chat}").status_code, 404)
+        self.assertEqual(self.client.put("/copilot/chats/20", json={"titulo": "No permitido"}).status_code, 404)
+        # La API conserva el borrado idempotente; un chat ajeno no se modifica.
+        self.assertEqual(self.client.delete("/copilot/chats/20").status_code, 200)
+        self.assertEqual(self.client.get("/copilot/chats/20/export").status_code, 404)
+        self.assertEqual(self.client.get("/copilot/chat/message/22/export").status_code, 404)
+        self.assertEqual(self.client.post("/copilot/chat", json={**self.question, "chat_id": 20}).status_code, 404)
+        self.assertEqual(self.client.post("/copilot/chat", json={
+            **self.question, "chat_id": 20, "refresh_message_id": 22,
+        }).status_code, 404)
+        with self.factory() as db:
+            self.assertEqual(db.get(models.CopilotChat, 20).titulo, "Chat 20")
+            self.assertIsNotNone(db.get(models.CopilotChat, 50))  # No purga el historial ajeno.
+            self.assertEqual(db.query(models.CopilotMessage).count(), 2)
+
+        with self.factory.begin() as db:
+            db.add(models.UsuarioPermisos(usuario_id=2, secciones=["copilot"]))
+        self.user = SimpleNamespace(id=2, empresa_id=1, rol="cliente")
+        own_list = self.client.get("/copilot/chats").json()
+        self.assertEqual([chat["id"] for chat in own_list], [20])
+        self.assertNotIn("nombre_usuario", own_list[0])
+        self.assertIn("pending_turn", self.client.get("/copilot/chats/20").json()[0])
+        for chat in (10, 30, 40):
+            self.assertEqual(self.client.get(f"/copilot/chats/{chat}").status_code, 404)
 
     def test_reintento_tras_respuesta_guardada_no_duplica_chat_ni_mensajes(self):
         with patch("app.routers.copilot.process_copilot_chat", return_value="Respuesta comprobada") as process:

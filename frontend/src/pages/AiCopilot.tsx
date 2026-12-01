@@ -381,6 +381,8 @@ export const AiCopilot = () => {
   const canUseLibrary = useAccess().secciones.includes('libreria');
   const [chats, setChats] = useState<CopilotChat[]>([]);
   const [currentChatId, setCurrentChatId] = useState<number | null>(null);
+  const viewedOwner = chats.find(chat => chat.id === currentChatId)?.nombre_usuario;
+  const readOnlyChat = Boolean(viewedOwner);
   const [messages, setMessages] = useState<Message[]>([]);
   const [drafts, setDrafts] = useState<Record<string, typeof EMPTY_DRAFT>>({});
   const draft = drafts[draftKey(currentChatId)] ?? EMPTY_DRAFT;
@@ -522,12 +524,12 @@ export const AiCopilot = () => {
       .then(async chatList => {
         if (cancelled) return;
         setChats(chatList);
-        if (chatList.length === 0) {
+        const firstChat = chatList.find(chat => !chat.nombre_usuario);
+        if (!firstChat) {
           setMessages(restoreMessages(null, [], null));
           setShowSuggestions(true);
           return;
         }
-        const firstChat = chatList[0];
         setCurrentChatId(firstChat.id);
         const history = await getCopilotChatHistory(firstChat.id);
         if (cancelled) return;
@@ -560,7 +562,8 @@ export const AiCopilot = () => {
       const history = await getCopilotChatHistory(chatId);
       if (requestVersion !== historyRequestRef.current) return;
       pendingScrollRef.current = history.length ? 'latest' : 'start';
-      const restored = restoreMessages(chatId, history, capabilities);
+      const restored = chats.find(chat => chat.id === chatId)?.nombre_usuario
+        ? history.map(fromHistory) : restoreMessages(chatId, history, capabilities);
       setMessages(restored);
       setShowSuggestions(restored[0]?.id === 'greeting');
     } catch (error) {
@@ -588,6 +591,7 @@ export const AiCopilot = () => {
 
   const handleDeleteChat = async (e: React.MouseEvent, chatId: number) => {
     e.stopPropagation();
+    if (chats.find(chat => chat.id === chatId)?.nombre_usuario) return;
     if (!window.confirm('¿Seguro que quieres eliminar este chat?')) return;
     const navigationAtDelete = historyRequestRef.current;
     try {
@@ -609,6 +613,7 @@ export const AiCopilot = () => {
 
   const handleRenameChat = async (e: React.MouseEvent, chat: CopilotChat) => {
     e.stopPropagation();
+    if (chat.nombre_usuario) return;
     const titulo = window.prompt('Nombre del chat', chat.titulo)?.trim();
     if (!titulo || titulo === chat.titulo) return;
     try {
@@ -622,7 +627,7 @@ export const AiCopilot = () => {
 
   const handleSend = async (textOverride?: string, retry?: Message, refreshMessageId?: number) => {
     const userText = (retry?.content ?? textOverride ?? input).trim();
-    if (!userText || sendingRef.current || isLoadingChats || isLoadingMessages) return;
+    if (!userText || readOnlyChat || sendingRef.current || isLoadingChats || isLoadingMessages) return;
     sendingRef.current = true;
     const originChatId = currentChatId;
     if (textOverride === undefined && !retry) updateDraft(EMPTY_DRAFT);
@@ -704,6 +709,7 @@ export const AiCopilot = () => {
   };
 
   const downloadExport = async (messageId: string, format: 'csv' | 'xlsx' | 'pdf', saved = false) => {
+    if (readOnlyChat) return;
     try {
       setExportingMessage(`${messageId}-${format}`);
       const response = await api.get(`/copilot/chat/message/${messageId}/export?format=${format}`, { responseType: 'blob' });
@@ -724,7 +730,7 @@ export const AiCopilot = () => {
   };
 
   const downloadChatExport = async (format: 'csv' | 'xlsx' | 'pdf') => {
-    if (!currentChatId) return;
+    if (!currentChatId || readOnlyChat) return;
     try {
       setExportingChat(format);
       const response = await api.get(`/copilot/chats/${currentChatId}/export?format=${format}`, { responseType: 'blob' });
@@ -881,7 +887,7 @@ export const AiCopilot = () => {
           </button>
         </div>
 
-        {currentChatId && (
+        {currentChatId && !readOnlyChat && (
           <div className="border-b border-black/[0.08] px-4 py-3 dark:border-slate-800">
             <p className="mb-2 text-[11px] font-medium text-[#6e6e73] dark:text-slate-400">Exportar conversación</p>
             <div className="grid grid-cols-3 gap-1.5">
@@ -914,16 +920,21 @@ export const AiCopilot = () => {
                   <span className={`text-sm truncate ${currentChatId === chat.id ? 'text-brand-blue dark:text-brand-cyan font-medium' : 'text-slate-700 dark:text-slate-300'}`}>
                     {chat.titulo}
                   </span>
+                  {chat.nombre_usuario && (
+                    <span title={chat.nombre_usuario} className="max-w-[42%] shrink-0 truncate rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800 dark:bg-brand-cyan/10 dark:text-brand-cyan">
+                      {chat.nombre_usuario}
+                    </span>
+                  )}
                   {drafts[draftKey(chat.id)]?.text && <span className="shrink-0 text-[10px] text-slate-500 dark:text-slate-400">Borrador</span>}
                 </button>
-                <div className="flex items-center lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 transition-opacity">
+                {!chat.nombre_usuario && <div className="flex items-center lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 transition-opacity">
                   <button disabled={isLoading} onClick={(e) => handleRenameChat(e, chat)} className="p-1.5 text-slate-400 hover:text-brand-blue dark:hover:text-brand-cyan hover:bg-brand-blue/10 dark:hover:bg-brand-cyan/10 rounded-md transition-all" title="Renombrar chat" aria-label="Renombrar chat">
                     <Pencil size={14} />
                   </button>
                   <button disabled={isLoading} onClick={(e) => handleDeleteChat(e, chat.id)} className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-md transition-all" title="Eliminar chat" aria-label="Eliminar chat">
                     <Trash2 size={14} />
                   </button>
-                </div>
+                </div>}
               </div>
             ))
           )}
@@ -1073,6 +1084,7 @@ export const AiCopilot = () => {
                           <ReactMarkdown
                             remarkPlugins={[remarkGfm]}
                             rehypePlugins={[rehypeSanitize]}
+                            disallowedElements={readOnlyChat ? ['img'] : undefined}
                             components={{
                               table({ children }) {
                                 if (msg.result) return null; // The signed structured rows are the authoritative table.
@@ -1085,6 +1097,7 @@ export const AiCopilot = () => {
                                 );
                               },
                               a({ children, href, ...props }) {
+                                if (readOnlyChat) return <span>{children}</span>;
                                 if (href?.startsWith('#prompt:')) {
                                   const promptText = decodeURIComponent(href.replace('#prompt:', ''));
                                   return (
@@ -1112,8 +1125,8 @@ export const AiCopilot = () => {
                             {cleanCopilotContent(msg.content)}
                           </ReactMarkdown>
                         </Explanation>}
-                          <CopilotFollowups content={msg.content} onSelect={handleSend} disabled={isLoading} />
-                          {msg.result ? (
+                          {!readOnlyChat && <CopilotFollowups content={msg.content} onSelect={handleSend} disabled={isLoading} />}
+                          {!readOnlyChat && (msg.result ? (
                             <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-700">
                               <p className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-300">Descargar este resultado guardado</p>
                               <div className="flex flex-wrap gap-2">
@@ -1150,7 +1163,7 @@ export const AiCopilot = () => {
                                 </button>
                               )}
                             </div>
-                          )}
+                          ))}
                       </>
                     )}
                   </div>
@@ -1159,7 +1172,7 @@ export const AiCopilot = () => {
                       {msg.timestamp}
                     </span>
                   )}
-                  {msg.role === 'user' && (
+                  {msg.role === 'user' && !readOnlyChat && (
                     <>
                     {msg.turn && msg.turn.request_id !== sendingRequestId && (
                       <p className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200" role={msg.failure ? 'alert' : undefined}>
@@ -1200,9 +1213,12 @@ export const AiCopilot = () => {
           ); }))}
 
           {isLoading && <ThinkingIndicator />}
+          {readOnlyChat && !isLoadingChats && !isLoadingMessages && !chatError && messages.length === 0 && (
+            <p className="py-6 text-center text-sm text-slate-500">Esta conversación aún no tiene mensajes.</p>
+          )}
 
           {/* Chips de sugerencias */}
-          {showSuggestions && !isLoading && (
+          {showSuggestions && !isLoading && !readOnlyChat && (
             <div className="flex flex-wrap gap-2 py-2">
               {suggestions.map((s) => (
                 <button
@@ -1239,6 +1255,11 @@ export const AiCopilot = () => {
             </div>
           )}
 
+          {readOnlyChat ? (
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              Conversación de <strong>{viewedOwner}</strong> · Solo lectura
+            </p>
+          ) : <>
           {/* Selector de modelo */}
           <div className="mb-3 flex flex-wrap items-center gap-3 px-1">
             <span className="shrink-0 text-[12px] font-medium text-[#6e6e73] dark:text-slate-400">Motor IA</span>
@@ -1296,6 +1317,7 @@ export const AiCopilot = () => {
           <p className="text-center text-slate-500 text-[10px] md:text-xs mt-2">
             Enter para enviar · Shift + Enter para una nueva línea · Respuestas en español
           </p>
+          </>}
         </div>
       </div>
 

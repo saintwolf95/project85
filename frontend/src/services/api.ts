@@ -475,6 +475,7 @@ export interface CopilotChat {
   id: number;
   titulo: string;
   actualizado_en: string;
+  nombre_usuario?: string;
 }
 
 export interface CopilotMessage {

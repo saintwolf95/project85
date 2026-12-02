@@ -1,15 +1,23 @@
-import { useRef, useState } from 'react';
-import { BarChart3, ExternalLink, Maximize2, RefreshCw } from 'lucide-react';
+import { lazy, Suspense, useRef, useState } from 'react';
+import { BarChart3, ExternalLink, FileChartColumn, Maximize2, RefreshCw } from 'lucide-react';
+import { useAccess } from '../context/useAccess';
+import { configurarPiloto, enlaceInforme } from '../powerbi/informe';
 
-// Private secure-embed URL supplied by the administrator. Microsoft authenticates
-// each viewer; never replace it with a public "Publish to web" URL.
-const REPORT_URL = 'https://app.powerbi.com/reportEmbed?reportId=83ee2612-d43c-48d0-b449-3224b90a8ec1&autoAuth=true&ctid=8b9c9c3e-8efa-4ffd-944b-f0999a874cca&actionBarEnabled=true';
+const PilotoPowerBi = lazy(() => import('../powerbi/PilotoPowerBi'));
 const buttonClass = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue dark:border-slate-600 dark:bg-slate-900 dark:hover:bg-slate-800';
 
 export function PowerBi() {
+  const perfil = useAccess();
+  return <InformePowerBi key={`${perfil.id}:${perfil.empresa_id ?? ''}`} empresa={perfil.empresa_id} />;
+}
+
+function InformePowerBi({ empresa }: { empresa?: number }) {
   const [reloadId, setReloadId] = useState(0);
   const [error, setError] = useState('');
+  const [analisis, setAnalisis] = useState(false);
   const reportRef = useRef<HTMLDivElement>(null);
+  const configuracion = configurarPiloto(empresa);
+  const modoAnalisis = analisis && !!configuracion;
 
   const fullScreen = async () => {
     setError('');
@@ -34,13 +42,16 @@ export function PowerBi() {
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Informe corporativo · Acceso privado con Microsoft</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={buttonClass} onClick={() => { setError(''); setReloadId(value => value + 1); }}>
+          {configuracion && <button type="button" className={buttonClass} onClick={() => { setError(''); setAnalisis(!analisis); }}>
+            <FileChartColumn aria-hidden="true" size={16} /> {modoAnalisis ? 'Volver al visor normal' : 'Activar modo análisis'}
+          </button>}
+          {!modoAnalisis && <button type="button" className={buttonClass} onClick={() => { setError(''); setReloadId(value => value + 1); }}>
             <RefreshCw aria-hidden="true" size={16} /> Recargar vista
-          </button>
+          </button>}
           <button type="button" className={buttonClass} onClick={() => void fullScreen()}>
             <Maximize2 aria-hidden="true" size={16} /> Pantalla completa
           </button>
-          <a className={buttonClass} href={REPORT_URL} target="_blank" rel="noopener noreferrer">
+          <a className={buttonClass} href={enlaceInforme} target="_blank" rel="noopener noreferrer">
             <ExternalLink aria-hidden="true" size={16} /> Abrir en Power BI
           </a>
         </div>
@@ -54,15 +65,19 @@ export function PowerBi() {
       {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
 
       <div ref={reportRef} className="flex min-h-[640px] flex-1 overflow-hidden rounded-xl border border-slate-200 bg-white fullscreen:rounded-none dark:border-slate-700">
-        <iframe
+        {modoAnalisis && configuracion ? (
+          <Suspense fallback={<p className="p-4" role="status">Preparando el modo análisis…</p>}>
+            <PilotoPowerBi configuracion={configuracion} />
+          </Suspense>
+        ) : <iframe
           key={reloadId}
-          src={REPORT_URL}
+          src={enlaceInforme}
           title="Informe corporativo privado de Power BI"
           className="min-h-[640px] w-full flex-1 border-0"
           allow="fullscreen"
           allowFullScreen
           referrerPolicy="strict-origin-when-cross-origin"
-        />
+        />}
       </div>
       <p className="text-xs text-slate-500 dark:text-slate-400">
         Los datos y las exportaciones del informe son gestionados por Power BI.

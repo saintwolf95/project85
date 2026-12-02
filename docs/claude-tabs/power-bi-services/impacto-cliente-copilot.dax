@@ -1,0 +1,9 @@
+Impacto cliente Copilot =
+VAR Actual = [Ventas]
+VAR Comparable = [Ventas E-1]
+RETURN
+    IF (
+        NOT ISBLANK ( Actual ) && NOT ISBLANK ( Comparable ) && Actual <> Comparable,
+        ABS ( Actual - Comparable ),
+        BLANK ()
+    )

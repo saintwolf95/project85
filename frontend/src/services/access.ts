@@ -10,6 +10,7 @@ export interface AccessUser {
 
 export interface AccessProfile extends AccessUser {
   empresa: string;
+  empresa_id?: number;
 }
 
 export const getAccessProfile = async (signal?: AbortSignal): Promise<AccessProfile> =>

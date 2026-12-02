@@ -35,7 +35,7 @@ def perfil(usuario: Usuario, db: Session) -> dict:
 @router.get("/me")
 def acceso_actual(usuario: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
     empresa = db.get(Empresa, usuario.empresa_id)
-    return {**perfil(usuario, db), "empresa": empresa.nombre if empresa else ""}
+    return {**perfil(usuario, db), "empresa": empresa.nombre if empresa else "", "empresa_id": usuario.empresa_id}
 
 
 @router.get("/users")

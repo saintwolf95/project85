@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Five Minutes · Comprobación local de Power BI</title>
+  </head>
+  <body style="font: 16px/1.5 system-ui; margin: 2rem; color: #172635">
+    <h1>Comprobación local de Power BI</h1>
+    <p>La prueba usa tu cuenta de Microsoft y no muestra ni guarda los datos exportados.</p>
+    <p><label for="copia">Enlace privado de G01 - Prueba Copilot en Power BI Service:</label><br />
+      <input id="copia" type="url" autocomplete="off" size="68" placeholder="https://app.powerbi.com/groups/…/reports/…" />
+      <br /><small>Déjalo vacío solo para repetir el diagnóstico de una tabla del informe original.</small>
+    </p>
+    <button id="conectar" type="button" disabled>Conectar con Microsoft</button>
+    <button id="comprobar" type="button" disabled>Comprobar lectura</button>
+    <p id="estado" role="status">Preparando la conexión local…</p>
+    <div id="informe" style="height: min(75vh, 880px)"></div>
+    <script type="module" src="/src/powerbi/diagnosticoLocal.ts"></script>
+  </body>
+</html>

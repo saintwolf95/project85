@@ -55,8 +55,9 @@ class AccessPermissionsTests(unittest.TestCase):
         self.addCleanup(self.client.close)
 
     def test_admin_only_and_empresa_scope(self):
-        self.assertEqual(self.client.get("/access/me").json()["empresa"], "Empresa de prueba")
-        self.assertTrue(self.client.get("/access/me").json()["es_admin"])
+        perfil = self.client.get("/access/me").json()
+        self.assertEqual((perfil["empresa"], perfil["empresa_id"]), ("Empresa de prueba", 1))
+        self.assertTrue(perfil["es_admin"])
         self.assertEqual({user["id"] for user in self.client.get("/access/users").json()["usuarios"]}, {1, 2})
         self.assertEqual(self.client.put("/access/users/3", json={"secciones": ["sales"]}).status_code, 404)
         self.assertEqual(self.client.put("/access/users/1", json={"secciones": []}).status_code, 409)
@@ -65,6 +66,8 @@ class AccessPermissionsTests(unittest.TestCase):
         self.assertEqual(self.client.get("/access/users").status_code, 403)
         self.assertEqual(self.client.post("/access/users", json={}).status_code, 403)
         self.assertEqual(self.client.put("/access/users/2", json={"secciones": ["integrations"]}).status_code, 403)
+        self.actor_id = 3
+        self.assertEqual(self.client.get("/access/me").json()["empresa_id"], 2)
 
     def test_bind_verified_uid_with_default_sections_and_audit(self):
         body = {"uid": str(uuid4()), "email": "cliente@example.invalid", "nombre": "Cliente"}

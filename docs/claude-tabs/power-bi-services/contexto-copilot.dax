@@ -1,0 +1,38 @@
+Contexto Copilot =
+VAR HayPeriodo = ISFILTERED ( 'Periodos'[Periodo] )
+VAR PeriodosDirectos = FILTERS ( 'Periodos'[Periodo] )
+VAR VariosPeriodos = HayPeriodo && COUNTROWS ( PeriodosDirectos ) > 1
+VAR Periodo = IF ( HayPeriodo, MAXX ( PeriodosDirectos, 'Periodos'[Periodo] ) )
+VAR Origen =
+    IF (
+        HayPeriodo,
+        "periodo",
+        IF ( ISFILTERED ( 'Calendario' ), "fechas", "sin-periodo" )
+    )
+VAR Fechas = FILTER ( VALUES ( 'Calendario'[Fecha] ), NOT ISBLANK ( 'Calendario'[Fecha] ) )
+VAR Inicio = MINX ( Fechas, 'Calendario'[Fecha] )
+VAR Corte = MAXX ( Fechas, 'Calendario'[Fecha] )
+RETURN
+    SWITCH (
+        TRUE (),
+        ISBLANK ( Inicio ), "v2|sin-fechas",
+        VariosPeriodos, "v2|varios",
+        COUNTROWS ( Fechas ) <> DATEDIFF ( Inicio, Corte, DAY ) + 1, "v2|discontinuo",
+        VAR FechasE1 =
+            CALCULATETABLE (
+                FILTER ( VALUES ( 'Calendario'[Fecha] ), NOT ISBLANK ( 'Calendario'[Fecha] ) ),
+                REMOVEFILTERS ( 'Periodos'[Periodo] ),
+                SAMEPERIODLASTYEAR ( 'Calendario'[Fecha] )
+            )
+        VAR InicioE1 = MINX ( FechasE1, 'Calendario'[Fecha] )
+        VAR CorteE1 = MAXX ( FechasE1, 'Calendario'[Fecha] )
+        VAR E1Continuo =
+            NOT ISBLANK ( InicioE1 )
+                && COUNTROWS ( FechasE1 ) = DATEDIFF ( InicioE1, CorteE1, DAY ) + 1
+        RETURN
+            "v2|" & Origen & "|" & Periodo & "|"
+                & FORMAT ( Inicio, "yyyy-MM-dd" ) & "|"
+                & FORMAT ( Corte, "yyyy-MM-dd" ) & "|"
+                & IF ( E1Continuo, FORMAT ( InicioE1, "yyyy-MM-dd" ), "" ) & "|"
+                & IF ( E1Continuo, FORMAT ( CorteE1, "yyyy-MM-dd" ), "" )
+    )

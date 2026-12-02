@@ -1,15 +1,17 @@
 {
   "name": "frontend",
   "private": true,
-  "version": "2.0.19",
+  "version": "2.0.20",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "test:powerbi": "node --test tests/powerbi-resumen.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@azure/msal-browser": "^5.30.0",
     "@pixi/react": "^8.0.5",
     "@supabase/supabase-js": "^2.107.0",
     "@tailwindcss/postcss": "^4.3.0",
@@ -19,6 +21,7 @@
     "lucide-react": "^1.16.0",
     "pixi.js": "^8.22.0",
     "postcss": "^8.5.15",
+    "powerbi-client": "^2.25.0",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "react-is": "^19.2.6",

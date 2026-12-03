@@ -1,0 +1,1292 @@
+{
+  "total": 177,
+  "aciertos": 94,
+  "validas": 120,
+  "abstenciones": 57,
+  "por_ruta": {
+    "kpi_simple": {
+      "abstención": 33,
+      "exacta": 36,
+      "discrepante": 10
+    },
+    "ranking": {
+      "exacta": 12,
+      "abstención": 10,
+      "discrepante": 4
+    },
+    "desglose": {
+      "exacta": 17,
+      "discrepante": 8,
+      "abstención": 4
+    },
+    "serie": {
+      "exacta": 8,
+      "abstención": 5
+    },
+    "puente": {
+      "exacta": 5,
+      "discrepante": 2,
+      "abstención": 3
+    },
+    "gerencial": {
+      "exacta": 1
+    },
+    "seguimiento": {
+      "exacta": 6,
+      "discrepante": 2,
+      "abstención": 1
+    },
+    "fuera_de_alcance": {
+      "exacta": 9,
+      "abstención": 1
+    }
+  },
+  "perfil_regla": {
+    "etiquetables": 167,
+    "comparables": 111,
+    "exactos": 95
+  },
+  "filas": [
+    {
+      "id": "ventas-1.1",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "ventas-2.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-3.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-4.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-5.1",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "ventas-6.1",
+      "esperada": "kpi_simple",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ventas-7.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-8.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-9.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-10.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-11.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-12.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-13.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-14.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-15.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-16.1",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "ventas-17.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ventas-18.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "comparativas-1.1",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "comparativas-2.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "comparativas-3.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "comparativas-4.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "comparativas-5.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "comparativas-6.1",
+      "esperada": "kpi_simple",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "comparativas-7.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "comparativas-8.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "comparativas-9.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "comparativas-10.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "comparativas-11.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "comparativas-12.1",
+      "esperada": "kpi_simple",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "comparativas-13.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "comparativas-14.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "comparativas-15.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-1.1",
+      "esperada": "ranking",
+      "observada": "ranking",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-2.1",
+      "esperada": "ranking",
+      "observada": "ranking",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-3.1",
+      "esperada": "ranking",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "rankings-4.1",
+      "esperada": "ranking",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-5.1",
+      "esperada": "ranking",
+      "observada": "ranking",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-6.1",
+      "esperada": "ranking",
+      "observada": "ranking",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-7.1",
+      "esperada": "ranking",
+      "observada": "ranking",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-8.1",
+      "esperada": "ranking",
+      "observada": "ranking",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-9.1",
+      "esperada": "ranking",
+      "observada": "ranking",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-10.1",
+      "esperada": "ranking",
+      "observada": "ranking",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-11.1",
+      "esperada": "ranking",
+      "observada": "ranking",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-12.1",
+      "esperada": "ranking",
+      "observada": "ranking",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-13.1",
+      "esperada": "ranking",
+      "observada": "ranking",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "rankings-14.1",
+      "esperada": "ranking",
+      "observada": "ranking",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "multidimension-1.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "multidimension-2.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "multidimension-3.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "multidimension-4.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "multidimension-5.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "multidimension-6.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "multidimension-7.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "multidimension-8.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "multidimension-9.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "multidimension-10.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "multidimension-11.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "multidimension-12.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "mensuales-1.1",
+      "esperada": "serie",
+      "observada": "serie",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "mensuales-2.1",
+      "esperada": "serie",
+      "observada": "serie",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "mensuales-3.1",
+      "esperada": "serie",
+      "observada": "serie",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "mensuales-4.1",
+      "esperada": "serie",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "mensuales-5.1",
+      "esperada": "serie",
+      "observada": "serie",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "mensuales-6.1",
+      "esperada": "serie",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "mensuales-7.1",
+      "esperada": "serie",
+      "observada": "serie",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "mensuales-8.1",
+      "esperada": "serie",
+      "observada": "serie",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "mensuales-9.1",
+      "esperada": "serie",
+      "observada": "serie",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "mensuales-10.1",
+      "esperada": "serie",
+      "observada": "serie",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "puente-1.1",
+      "esperada": "puente",
+      "observada": "puente",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "puente-2.1",
+      "esperada": "puente",
+      "observada": "puente",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "puente-3.1",
+      "esperada": "puente",
+      "observada": "puente",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "puente-4.1",
+      "esperada": "puente",
+      "observada": "desglose",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "puente-5.1",
+      "esperada": "puente",
+      "observada": "puente",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "puente-6.1",
+      "esperada": "puente",
+      "observada": "kpi_simple",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "puente-7.1",
+      "esperada": "puente",
+      "observada": "puente",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "puente-8.1",
+      "esperada": "puente",
+      "observada": null,
+      "perfil_referencia": "sol",
+      "perfil_contrato": null
+    },
+    {
+      "id": "seguimientos-1.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "seguimientos-1.2",
+      "esperada": "seguimiento",
+      "observada": "seguimiento",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "seguimientos-1.3",
+      "esperada": "seguimiento",
+      "observada": "seguimiento",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "seguimientos-2.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "seguimientos-2.2",
+      "esperada": "seguimiento",
+      "observada": "seguimiento",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "seguimientos-3.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "seguimientos-3.2",
+      "esperada": "seguimiento",
+      "observada": "seguimiento",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "seguimientos-4.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "seguimientos-4.2",
+      "esperada": "seguimiento",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "seguimientos-5.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "seguimientos-5.2",
+      "esperada": "seguimiento",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "seguimientos-6.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "seguimientos-6.2",
+      "esperada": "seguimiento",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "seguimientos-7.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "seguimientos-7.2",
+      "esperada": "seguimiento",
+      "observada": "seguimiento",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "seguimientos-7.3",
+      "esperada": "seguimiento",
+      "observada": "seguimiento",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "seguimientos-8.1",
+      "esperada": "desglose",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "seguimientos-8.2",
+      "esperada": "desglose",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ambiguas-1.1",
+      "esperada": "desglose",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ambiguas-2.1",
+      "esperada": "ranking",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ambiguas-3.1",
+      "esperada": "desglose",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ambiguas-4.1",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "ambiguas-5.1",
+      "esperada": "desglose",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ambiguas-6.1",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "ambiguas-7.1",
+      "esperada": "desglose",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ambiguas-8.1",
+      "esperada": "ranking",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "fuera_alcance-1.1",
+      "esperada": "fuera_de_alcance",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": null,
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "fuera_alcance-2.1",
+      "esperada": "fuera_de_alcance",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": null,
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "fuera_alcance-3.1",
+      "esperada": "fuera_de_alcance",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": null,
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "fuera_alcance-4.1",
+      "esperada": "fuera_de_alcance",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": null,
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "fuera_alcance-5.1",
+      "esperada": "fuera_de_alcance",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": null,
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "fuera_alcance-6.1",
+      "esperada": "fuera_de_alcance",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": null,
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "fuera_alcance-7.1",
+      "esperada": "fuera_de_alcance",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": null,
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "fuera_alcance-8.1",
+      "esperada": "fuera_de_alcance",
+      "observada": null,
+      "perfil_referencia": null,
+      "perfil_contrato": null
+    },
+    {
+      "id": "fuera_alcance-9.1",
+      "esperada": "fuera_de_alcance",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": null,
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "fuera_alcance-10.1",
+      "esperada": "fuera_de_alcance",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": null,
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "coloquiales-1.1",
+      "esperada": "kpi_simple",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "coloquiales-2.1",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "coloquiales-3.1",
+      "esperada": "kpi_simple",
+      "observada": "gerencial",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "coloquiales-4.1",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "coloquiales-5.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "coloquiales-6.1",
+      "esperada": "kpi_simple",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "coloquiales-7.1",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "coloquiales-8.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "coloquiales-9.1",
+      "esperada": "ranking",
+      "observada": "desglose",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "coloquiales-10.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "coloquiales-11.1",
+      "esperada": "desglose",
+      "observada": "desglose",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "coloquiales-12.1",
+      "esperada": "gerencial",
+      "observada": "gerencial",
+      "perfil_referencia": "sol",
+      "perfil_contrato": "sol"
+    },
+    {
+      "id": "ortografia-1.1",
+      "esperada": "kpi_simple",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ortografia-2.1",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "ortografia-3.1",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "ortografia-4.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ortografia-5.1",
+      "esperada": "kpi_simple",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ortografia-6.1",
+      "esperada": "kpi_simple",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ortografia-7.1",
+      "esperada": "kpi_simple",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ortografia-8.1",
+      "esperada": "desglose",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ortografia-9.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ortografia-10.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "luna",
+      "perfil_contrato": "luna"
+    },
+    {
+      "id": "ortografia-11.1",
+      "esperada": "kpi_simple",
+      "observada": "kpi_simple",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "ortografia-12.1",
+      "esperada": "desglose",
+      "observada": "fuera_de_alcance",
+      "perfil_referencia": "terra",
+      "perfil_contrato": "terra"
+    },
+    {
+      "id": "PL01",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL02",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL03",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL04",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL05",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL06",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL07",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL08",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL09",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL10",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL11",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL12",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL13",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL14",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL15",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL16",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL17",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL18",
+      "esperada": "serie",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL19",
+      "esperada": "serie",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL20",
+      "esperada": "serie",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL21",
+      "esperada": "ranking",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL22",
+      "esperada": "ranking",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL23",
+      "esperada": "ranking",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL24",
+      "esperada": "ranking",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL25",
+      "esperada": "ranking",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL26",
+      "esperada": "ranking",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL27",
+      "esperada": "ranking",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL28",
+      "esperada": "desglose",
+      "observada": null,
+      "perfil_referencia": "sol",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL29",
+      "esperada": "desglose",
+      "observada": null,
+      "perfil_referencia": "sol",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL30",
+      "esperada": "desglose",
+      "observada": null,
+      "perfil_referencia": "sol",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL31",
+      "esperada": "desglose",
+      "observada": null,
+      "perfil_referencia": "sol",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL32",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL33",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL34",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL35",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL36",
+      "esperada": "puente",
+      "observada": null,
+      "perfil_referencia": "sol",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL37",
+      "esperada": "puente",
+      "observada": null,
+      "perfil_referencia": "sol",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL38",
+      "esperada": "ranking",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL39",
+      "esperada": "ranking",
+      "observada": null,
+      "perfil_referencia": "terra",
+      "perfil_contrato": null
+    },
+    {
+      "id": "PL40",
+      "esperada": "kpi_simple",
+      "observada": null,
+      "perfil_referencia": "luna",
+      "perfil_contrato": null
+    }
+  ],
+  "parser_resueltos": 89,
+  "llamadas_sin_resultado_nativo": 41
+}

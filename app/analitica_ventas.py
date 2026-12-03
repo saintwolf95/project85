@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 import re
 import unicodedata
 from typing import Any
+from .sql_scope import join_cliente
 
 from .semantic_metrics import CORTE_PRINCIPAL, CORTE_SECUNDARIO, DIAS_CLASIFICACION_ABC
 
@@ -236,11 +237,11 @@ def crear_plan_analitico_ventas(intento: Any) -> PlanAnaliticoVentas | None:
         ),
         ConsultaAnalitica(
             "clientes_activos",
-            """
+            f"""
                 SELECT COUNT(DISTINCT vh.cliente_id) AS clientes_activos
                 FROM ventas_historicas vh
                 JOIN productos p ON p.id = vh.producto_id
-                JOIN clientes c ON c.id = vh.cliente_id AND c.empresa_id = p.empresa_id
+                {join_cliente("vh")}
                 WHERE p.empresa_id = :empresa_id
                   AND vh.fecha_venta BETWEEN :fecha_inicio AND :fecha_fin
                   AND vh.ingreso_total > 0 AND c.cliente_pk <> 'SIN-CLIENTE'
@@ -288,7 +289,7 @@ def crear_plan_analitico_ventas(intento: Any) -> PlanAnaliticoVentas | None:
                        {ventas}
                 FROM ventas_historicas vh
                 JOIN productos p ON p.id = vh.producto_id
-                LEFT JOIN clientes c ON c.id = vh.cliente_id AND c.empresa_id = p.empresa_id
+                {join_cliente("vh", opcional=True)}
                 WHERE p.empresa_id = :empresa_id AND {alcance}
                 GROUP BY c.cliente_pk, c.nombre
                 ORDER BY ventas_periodo_actual DESC, agrupacion ASC

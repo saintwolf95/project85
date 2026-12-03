@@ -1,9 +1,12 @@
+import logging
 import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from dotenv import load_dotenv
 
 load_dotenv()
+# No habilitar trazas de sentencias ni de filas en el logger del motor.
+logging.getLogger("sqlalchemy.engine.Engine").setLevel(logging.WARNING)
 
 # Determinar si usamos Postgres o SQLite
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -26,11 +29,12 @@ if IS_POSTGRES:
     if DATABASE_RO_URL:
         DATABASE_RO_URL = normalize_postgres_url(DATABASE_RO_URL)
             
-    print(f"[DATABASE] Conectando a PostgreSQL (Supabase) host: {DATABASE_URL.split('@')[-1].split('/')[0]}", flush=True)
+    print("[DATABASE] Conectando a PostgreSQL.", flush=True)
     if not DATABASE_RO_URL:
         raise RuntimeError("DATABASE_RO_URL es obligatoria en PostgreSQL para ejecutar consultas IA en modo solo lectura.")
     engine = create_engine(
         DATABASE_URL,
+        hide_parameters=True,
         # Supabase pooler usa pooling por transacción. psycopg no puede
         # reutilizar sus prepared statements entre conexiones físicas.
         connect_args={
@@ -42,6 +46,7 @@ if IS_POSTGRES:
     )
     engine_ro = create_engine(
         DATABASE_RO_URL,
+        hide_parameters=True,
         connect_args={
             "options": "-c default_transaction_read_only=on -c statement_timeout=30000",
             "prepare_threshold": None,
@@ -55,13 +60,15 @@ else:
     print("[DATABASE] Si estás en Producción (Render), añade DATABASE_URL en las variables de entorno.", flush=True)
     SQLALCHEMY_DATABASE_URL = "sqlite:///./supplychain.db"
     engine = create_engine(
-        SQLALCHEMY_DATABASE_URL, 
+        SQLALCHEMY_DATABASE_URL,
+        hide_parameters=True,
         connect_args={"check_same_thread": False},
         pool_pre_ping=True,
     )
     # Read-Only Engine for SQL Copilot execution (solo válido en SQLite)
     engine_ro = create_engine(
         "sqlite:///file:supplychain.db?mode=ro&uri=true",
+        hide_parameters=True,
         connect_args={"check_same_thread": False},
         pool_pre_ping=True,
     )

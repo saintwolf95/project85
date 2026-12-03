@@ -30,6 +30,7 @@ DIMENSIONES = {
 FILTROS = {
     "sku": "Código de producto", "nombre_producto": "Producto", "familia": "Familia", "marca": "Marca",
     "seccion": "Sección", "cliente_pk": "Código de cliente", "nombre_cliente": "Cliente", "tipo_cliente": "Tipo de cliente",
+    "familia_marca": "Familia y marca",
     "comercial_cliente": "Comercial del cliente", "comercial_factura": "Comercial de factura", "kd": "KD",
     "abc": "Clase ABC", "xyz": "Clase XYZ", "matriz_abc": "Cuadrante ABCXYZ", "product_manager": "Product Manager",
     "dias_cobertura": "Días de cobertura", "cobertura_max": "Cobertura máxima", "cobertura_min": "Cobertura mínima",

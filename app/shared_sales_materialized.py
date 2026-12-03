@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
+from .safe_diagnostics import registrar_error
 
 logger = logging.getLogger(__name__)
 
@@ -106,12 +107,12 @@ def procesar_pendientes(session_factory, max_empresas: int = 5) -> None:
                 try:
                     recalcular_ventas_compartidas(db, empresa_id)
                     db.commit()
-                except Exception:
+                except Exception as error:
                     db.rollback()
-                    logger.exception("No se pudo actualizar la analítica compartida de empresa %s", empresa_id)
-        except Exception:
+                    registrar_error(logger, "database.materializacion.actualizacion", error)
+        except Exception as error:
             db.rollback()
-            logger.exception("No se pudieron consultar las revisiones de analítica compartida")
+            registrar_error(logger, "database.materializacion.revisiones", error)
 
 
 async def ciclo_materializacion(session_factory, intervalo_segundos: int = 30) -> None:

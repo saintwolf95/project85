@@ -1,8 +1,14 @@
-import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useSyncExternalStore } from 'react';
 import { useAccess } from '../context/useAccess';
+import { enviarCopilot, guardarOpinionCopilot, registrarContratoErroneo, registrarPrimeraTarjeta } from '../services/api';
+import type { CopilotClarification, CopilotExecution, CopilotOpinion, CopilotProfile, CopilotStreamEvent } from '../services/api';
 import { api, getCopilotChats, getCopilotChatHistory, deleteCopilotChat, renameCopilotChat, getBusinessContext, updateBusinessContext, uploadBusinessDocument, getLibreriaDocuments, getCopilotCapabilities } from '../services/api';
 import type { CopilotCapabilities, CopilotChat, CopilotMessage, CopilotPendingTurn, CopilotResultView, LibreriaDocument } from '../services/api';
 import { CopilotFiscalCards, CopilotFiscalIntro, CopilotResultCards, CopilotResultMeta, CopilotResultTables } from '../components/copilot/CopilotResult';
+import { OpcionesCopilot } from '../components/copilot/CopilotAcciones';
+import { alPulsarEscape, filasDeGrafico, relojEnvio, suscribirPreferencias, turnoParaAccion } from '../components/copilot/copilotUi';
+import { listarCopilotVistas, fijarCopilotVista, quitarCopilotVista, abrirCopilotBriefing, cambiarCopilotBriefing } from '../services/api';
+import type { CopilotAccion, CopilotBriefing, CopilotTurnoVisual, CopilotVistaFijada } from '../services/api';
 import { Send, Bot, User, Zap, Brain, Plus, MessageSquare, Trash2, Pencil, Loader2, Menu, X, BookOpen, Save, Paperclip, Download, Copy, Check, Library, ChevronDown, RotateCcw, AlertCircle, ArrowRight, FileText } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -144,6 +150,14 @@ const CopilotMetricCards = ({ content }: { content: string }) => {
   );
 };
 
+function tieneTarjetas(message: Message) {
+  if (message.result) {
+    return message.result.perfil === 'ejecutivo_fiscal' ? Boolean(message.result.kpis_fiscales?.length) : Boolean(message.result.tarjetas?.length);
+  }
+  const metricas = parseCopilotMetrics(message.content);
+  return Boolean(metricas && Object.values(metricas.data).some(v => typeof v === 'number' || (v === null && metricas.tipo === 'ejecutivo')));
+}
+
 type CopilotFollowup = { label: string; prompt: string };
 
 const parseCopilotFollowups = (content: string): CopilotFollowup[] => {
@@ -188,8 +202,9 @@ const getCopilotErrorMessage = (error: unknown) => {
 };
 
 const MODEL_OPTIONS = [
+  { value: 'auto' as const, label: 'Auto', sublabel: 'Selección automática', icon: <Zap size={14} />, desc: 'Ajusta el perfil a la consulta; usa Terra si no puede decidir' },
   { value: 'luna' as const, label: 'Luna', sublabel: 'GPT-5.6 Luna', icon: <Zap size={14} />, desc: 'Ágil para consultas frecuentes' },
-  { value: 'terra' as const, label: 'Terra', sublabel: 'GPT-5.6 Terra', icon: <Brain size={14} />, desc: 'Equilibrio entre análisis, velocidad y coste · Recomendado' },
+  { value: 'terra' as const, label: 'Terra', sublabel: 'Análisis equilibrado', icon: <Brain size={14} />, desc: 'Equilibrio entre análisis, velocidad y coste' },
   { value: 'sol' as const, label: 'Sol', sublabel: 'GPT-5.6 Sol', icon: <Brain size={14} />, desc: 'Máxima profundidad para análisis complejos' },
 ];
 
@@ -218,7 +233,7 @@ const parseCopilotChart = (content: string): CopilotChartConfig | null => {
   }
 };
 
-const CopilotChartRenderer = ({ config }: { config: CopilotChartConfig }) => {
+const CopilotChartRenderer = ({ config, onPunto }: { config: CopilotChartConfig; onPunto?: (valor: string) => void }) => {
   if (!config || !config.type || !config.data) return null;
   const { type, title, data, xKey, yKey, color, format } = config;
   const baseColor = color || COLORS[0];
@@ -247,7 +262,9 @@ const CopilotChartRenderer = ({ config }: { config: CopilotChartConfig }) => {
               <Tooltip formatter={tooltipFormatter} contentStyle={{ backgroundColor: 'var(--ai-surface)', border: '1px solid var(--ai-separator)', borderRadius: '12px', color: 'var(--ai-text)', boxShadow: '0 8px 24px rgba(0,0,0,0.08)' }} />
               {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} />}
               {series.map((seriesItem, index) => (
-                <Bar key={seriesItem.key} dataKey={seriesItem.key} name={seriesItem.label} fill={seriesItem.color || COLORS[index % COLORS.length]} radius={[6, 6, 0, 0]} maxBarSize={40} isAnimationActive={false} />
+                <Bar key={seriesItem.key} dataKey={seriesItem.key} name={seriesItem.label} fill={seriesItem.color || COLORS[index % COLORS.length]} radius={[6, 6, 0, 0]} maxBarSize={40} isAnimationActive={false}
+                  cursor={onPunto ? 'pointer' : undefined}
+                  onClick={onPunto ? (_barra, indice) => onPunto(String(data[indice]?.[xKey ?? ''] ?? '')) : undefined} />
               ))}
             </BarChart>
           ) : type === 'line' ? (
@@ -280,13 +297,57 @@ const CopilotChartRenderer = ({ config }: { config: CopilotChartConfig }) => {
   );
 };
 
-const CopilotChartFromMessage = ({ content, result }: { content: string; result?: CopilotResultView }) => {
+const CopilotChartFromMessage = ({ content, result, elegir, deshabilitado }: {
+  content: string; result?: CopilotResultView; elegir?: (accion: CopilotAccion) => void; deshabilitado?: boolean;
+}) => {
+  const [seleccion, setSeleccion] = useState<string | null>(null);
+  const opcionesRef = useRef<HTMLDivElement>(null);
+  const teclasRef = useRef<HTMLDetailsElement>(null);
+  const disparadorRef = useRef<HTMLButtonElement | null>(null);
+  const cerrar = useCallback(() => {
+    setSeleccion(null);
+    const disparador = disparadorRef.current;
+    (disparador?.isConnected ? disparador : teclasRef.current?.querySelector('summary'))?.focus();
+  }, []);
+  useLayoutEffect(() => {
+    const panel = opcionesRef.current;
+    if (!seleccion || !panel) return;
+    panel.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    const teclado = (evento: KeyboardEvent) => alPulsarEscape(evento, cerrar);
+    panel.addEventListener('keydown', teclado);
+    return () => panel.removeEventListener('keydown', teclado);
+  }, [seleccion, cerrar]);
   const saved = result?.grafico as CopilotChartConfig | undefined;
   const config = result ? saved?.data?.length && (saved.series?.length || saved.yKey) ? saved : null : parseCopilotChart(content);
-  return config ? <CopilotChartRenderer config={config} /> : null;
+  if (!config) return null;
+  const filas = config.type === 'bar' && elegir
+    ? new Map(filasDeGrafico(result?.interaccion, [...new Set(config.data?.map(x => String(x[config.xKey ?? ''] ?? '')))]))
+    : new Map();
+  const fila = seleccion ? filas.get(seleccion) : undefined;
+  return <>
+    <CopilotChartRenderer config={config} onPunto={filas.size ? valor => {
+      if (filas.has(valor)) { disparadorRef.current = null; setSeleccion(valor); }
+    } : undefined} />
+    {filas.size > 0 && <details ref={teclasRef} className="mb-2"><summary className="cursor-pointer text-xs">Elegir una barra para explorar</summary>
+      <div className="flex flex-wrap gap-2">{[...filas.keys()].map(etiqueta => (
+        <button key={etiqueta} type="button" disabled={deshabilitado} onClick={evento => { disparadorRef.current = evento.currentTarget; setSeleccion(etiqueta); }}
+          className="min-h-9 rounded border border-slate-300 px-2 text-xs dark:border-slate-600">{etiqueta}</button>
+      ))}</div>
+    </details>}
+    {fila && elegir && <div ref={opcionesRef} className="mb-3 rounded-lg border p-2 dark:border-slate-700" role="group"
+      aria-label={`Acciones de barra: ${fila.nombre}`}>
+      <p className="text-sm font-semibold">{fila.nombre}</p>
+      <OpcionesCopilot fila={fila} elegir={elegir} deshabilitado={deshabilitado} />
+      <button type="button" className="min-h-9 px-2 text-xs" onClick={cerrar}>Cerrar acciones de barra</button>
+    </div>}
+  </>;
 };
 
 interface Message {
+  ejecucion?: CopilotExecution;
+  aclaracion?: CopilotClarification;
+  opinion?: CopilotOpinion;
+  inicioEnvio?: number;
   id: string;
   role: 'user' | 'ai';
   content: string;
@@ -297,6 +358,8 @@ interface Message {
 }
 
 interface ChatSendResponse {
+  ejecucion?: CopilotExecution;
+  aclaracion?: CopilotClarification;
   reply: string;
   chat_id: number;
   message_id: number;
@@ -312,7 +375,67 @@ const fromHistory = (message: CopilotMessage): Message => ({
   timestamp: formatMessageTimestamp(message.creado_en),
   turn: message.pending_turn,
   result: message.resultado,
+  opinion: message.opinion,
+  aclaracion: message.aclaracion,
+  ejecucion: message.ejecucion,
 });
+
+function OpinionRespuesta({ id, inicial }: { id: string; inicial: CopilotOpinion }) {
+  const [opinion, setOpinion] = useState(inicial);
+  const [ocupado, setOcupado] = useState(false);
+  const [error, setError] = useState(false);
+  async function guardar(nueva: CopilotOpinion) {
+    setOcupado(true);
+    setError(false);
+    try {
+      await guardarOpinionCopilot(id, nueva);
+      setOpinion(nueva);
+    } catch {
+      setError(true);
+    } finally {
+      setOcupado(false);
+    }
+  }
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs" aria-label="Valorar respuesta">
+      {(['bien', 'mal'] as const).map(valor => (
+        <button key={valor} type="button" className="rounded border border-slate-400 px-2 py-1 aria-pressed:bg-slate-200 dark:aria-pressed:bg-slate-700"
+          disabled={ocupado} aria-label={valor === 'bien' ? 'Respuesta útil' : 'Respuesta mejorable'}
+          aria-pressed={opinion.valor === valor} onClick={() => void guardar({ valor, motivo: null })}>
+          {valor === 'bien' ? '👍' : '👎'}
+        </button>
+      ))}
+      {opinion.valor && (
+        <select aria-label="Motivo opcional" className="rounded border border-slate-400 bg-transparent p-1"
+          disabled={ocupado} value={opinion.motivo ?? ''}
+          onChange={e => void guardar({ ...opinion, motivo: (e.target.value || null) as CopilotOpinion['motivo'] })}>
+          <option value="">Motivo (opcional)</option>
+          <option value="util">Me resultó útil</option>
+          <option value="no_respondio">No respondió a la pregunta</option>
+          <option value="cifra">La cifra parece incorrecta</option>
+          <option value="periodo">Período o filtro incorrecto</option>
+          <option value="otro">Otro</option>
+        </select>
+      )}
+      {error && <span role="alert">No se pudo guardar la valoración.</span>}
+    </div>
+  );
+}
+
+function MedirPrimeraTarjeta({ id, inicio }: { id: string; inicio: number }) {
+  useEffect(() => {
+    if (document.visibilityState !== 'visible') return;
+    let segundo = 0;
+    const primero = requestAnimationFrame(() => {
+      segundo = requestAnimationFrame(() => {
+        const ms = Math.round(performance.now() - inicio);
+        if (ms <= 600_000) void registrarPrimeraTarjeta(id, ms).catch(() => undefined);
+      });
+    });
+    return () => { cancelAnimationFrame(primero); cancelAnimationFrame(segundo); };
+  }, [id, inicio]);
+  return null;
+}
 
 const draftKey = (chatId: number | null) => chatId === null ? 'new' : String(chatId);
 const EMPTY_DRAFT = { text: '', editing: false };
@@ -352,8 +475,7 @@ const CopyButton = ({ text }: { text: string }) => {
       await navigator.clipboard.writeText(cleanCopilotContent(text));
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch (error) {
-      console.error('No se pudo copiar la respuesta', error);
+    } catch {
       setCopied(false);
     }
   };
@@ -368,17 +490,110 @@ const CopyButton = ({ text }: { text: string }) => {
   );
 };
 
-const ThinkingIndicator = () => {
-  return (
-    <div role="status" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-      <Loader2 size={16} aria-hidden="true" className="motion-safe:animate-spin" />
-      Esperando la respuesta de Copilot…
-    </div>
-  );
+type AvanceCopilot = {
+  aclaracion?: CopilotClarification;
+  interpretacion: string;
+  bloques: { id: number; nombre: string; estado: string }[];
+  evidencia?: 'iniciado' | 'verificado' | 'sustituido';
+  narracion: string;
+  vista: CopilotResultView;
 };
 
+function avanceInicial(): AvanceCopilot {
+  return { interpretacion: '', bloques: [], narracion: '',
+    vista: { version: 1, metrica: 'Resultado', unidad: 'eur', periodo_actual: null, periodo_anterior: null,
+      ultimo_dato: null, aviso: null, filtros: [], bloques: [] } };
+}
+
+function actualizarAvance(prev: AvanceCopilot, evento: CopilotStreamEvent): AvanceCopilot {
+  switch (evento.tipo) {
+    case 'clarification': return { ...prev, aclaracion: evento };
+    case 'interpretation': return { ...prev, interpretacion: evento.texto };
+    case 'block_started':
+    case 'block_done':
+    case 'block_failed': return { ...prev, bloques: [...prev.bloques.filter(b => b.id !== evento.id),
+      { id: evento.id, nombre: evento.nombre, estado: evento.tipo }].sort((a, b) => a.id - b.id) };
+    case 'cards': return { ...prev, vista: { ...prev.vista,
+      ...(evento.fiscales ? { perfil: 'ejecutivo_fiscal', kpis_fiscales: evento.fiscales, periodo_anterior: evento.periodo_anterior ?? null }
+        : { tarjetas: evento.tarjetas }) } };
+    case 'table': return { ...prev, vista: { ...prev.vista,
+      bloques: [...prev.vista.bloques.filter(b => b.clave !== evento.bloque.clave), evento.bloque] } };
+    case 'chart': return { ...prev, vista: { ...prev.vista, grafico: evento.grafico } };
+    case 'narrative_delta': return { ...prev, narracion: (prev.narracion + evento.texto).slice(0, 40_000) };
+    case 'evidence_check': return { ...prev, evidencia: evento.estado,
+      narracion: evento.estado === 'sustituido' ? (evento.texto ?? '') : prev.narracion };
+    default: return prev;
+  }
+}
+
+function ThinkingIndicator({ avance, tarjetaPintada, anclarTarjeta }: {
+  avance: AvanceCopilot; tarjetaPintada: () => void; anclarTarjeta: (elemento: HTMLElement) => void;
+}) {
+  const hayTarjeta = Boolean(avance.vista.tarjetas?.length || avance.vista.kpis_fiscales?.length);
+  const tarjetaRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (hayTarjeta && tarjetaRef.current) anclarTarjeta(tarjetaRef.current);
+  }, [hayTarjeta, anclarTarjeta]);
+  useEffect(() => {
+    const nodo = tarjetaRef.current;
+    if (!hayTarjeta || !nodo || document.visibilityState !== 'visible') return;
+    let frame = 0;
+    const observador = new IntersectionObserver(entradas => {
+      if (entradas.some(e => e.isIntersecting)) {
+        observador.disconnect();
+        frame = requestAnimationFrame(tarjetaPintada);
+      }
+    });
+    observador.observe(nodo);
+    return () => { observador.disconnect(); cancelAnimationFrame(frame); };
+  }, [hayTarjeta, tarjetaPintada]);
+  const ultimo = avance.bloques.at(-1);
+  const progreso = avance.aclaracion?.texto ?? (avance.evidencia === 'iniciado' ? 'Comprobando cifras…'
+    : avance.evidencia === 'sustituido' ? 'La narración no pasó la comprobación. Se muestra el resultado calculado.'
+    : avance.evidencia === 'verificado' ? 'Cifras comprobadas. Guardando la respuesta…'
+    : ultimo?.estado === 'block_started' ? `Consultando: ${ultimo.nombre}…`
+    : ultimo?.estado === 'block_failed' ? `No se pudo calcular: ${ultimo.nombre}.`
+    : ultimo ? `Datos recibidos: ${ultimo.nombre}.` : 'Esperando la respuesta de Copilot…');
+  return (
+    <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+      <div role="status" aria-live="polite">
+        {avance.interpretacion && <p className="mb-1 font-semibold">{avance.interpretacion}</p>}
+        <p className="mb-2 flex items-center gap-2"><Loader2 size={16} aria-hidden="true" className="motion-safe:animate-spin" />{progreso}</p>
+      </div>
+      <div ref={tarjetaRef}>
+        {avance.vista.perfil === 'ejecutivo_fiscal' ? <CopilotFiscalCards result={avance.vista} /> : <CopilotResultCards result={avance.vista} />}
+      </div>
+      <CopilotResultTables result={avance.vista} />
+      <CopilotChartFromMessage content="" result={avance.vista} />
+      {avance.narracion && <div className="mt-3 border-t border-slate-200 pt-2 dark:border-slate-700">
+        <p className="mb-1 text-xs font-medium">{avance.evidencia === 'sustituido' ? 'Resultado calculado' : 'Narración provisional'}</p>
+        <p className="whitespace-pre-wrap break-words">{avance.narracion}</p>
+      </div>}
+    </div>
+  );
+}
+
 export const AiCopilot = () => {
-  const canUseLibrary = useAccess().secciones.includes('libreria');
+  const access = useAccess();
+  const canUseLibrary = access.secciones.includes('libreria');
+  const canUseBriefing = access.secciones.includes('ai-control');
+  const clavePerfil = `copilot:perfil:${access.empresa_id ?? ''}:${access.id}`;
+  const [vistas, setVistas] = useState<CopilotVistaFijada[]>([]);
+  const [briefing, setBriefing] = useState<CopilotBriefing | null>(null);
+  const [guardandoAccion, setGuardandoAccion] = useState(false);
+  const visita = useRef<{ clave: string; consulta: Promise<CopilotBriefing> } | null>(null);
+  useEffect(() => {
+    let vigente = true;
+    listarCopilotVistas().then(v => { if (vigente) setVistas(v); }).catch(() => undefined);
+    if (canUseBriefing) {
+      if (visita.current?.clave !== clavePerfil) {
+        visita.current = { clave: clavePerfil, consulta: abrirCopilotBriefing() };
+      }
+      visita.current.consulta.then(b => { if (vigente) setBriefing(b); }).catch(() => undefined);
+    }
+    return () => { vigente = false; };
+  }, [canUseBriefing, clavePerfil]);
+  const [descargandoRouter, setDescargandoRouter] = useState(false);
   const [chats, setChats] = useState<CopilotChat[]>([]);
   const [currentChatId, setCurrentChatId] = useState<number | null>(null);
   const viewedOwner = chats.find(chat => chat.id === currentChatId)?.nombre_usuario;
@@ -392,6 +607,14 @@ export const AiCopilot = () => {
     setDrafts(previous => ({ ...previous, [key]: { ...(previous[key] ?? EMPTY_DRAFT), ...patch } }));
   };
   const [isLoading, setIsLoading] = useState(false);
+  const [avance, setAvance] = useState<AvanceCopilot>(avanceInicial);
+  const inicioFlujo = useRef<number | null>(null);
+  const primeraTarjeta = useRef<number | null>(null);
+  const tarjetaPintada = useCallback(() => {
+    if (inicioFlujo.current !== null && primeraTarjeta.current === null) {
+      primeraTarjeta.current = Math.round(performance.now() - inicioFlujo.current);
+    }
+  }, []);
   const [isLoadingChats, setIsLoadingChats] = useState(true);
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
@@ -408,7 +631,17 @@ export const AiCopilot = () => {
   const [contextSaveError, setContextSaveError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [modelPreference, setModelPreference] = useState<'luna' | 'terra' | 'sol'>('terra');
+  const [preferencia, guardarPreferencia] = useState<{ clave: string; perfil: CopilotProfile } | null>(null);
+  const almacenada = useSyncExternalStore<CopilotProfile>(suscribirPreferencias, () => {
+    try {
+      return MODEL_OPTIONS.find(opt => opt.value === localStorage.getItem(clavePerfil))?.value ?? 'auto';
+    } catch { return 'auto'; }
+  }, () => 'auto');
+  const modelPreference: CopilotProfile = preferencia?.clave === clavePerfil ? preferencia.perfil : almacenada;
+  function setModelPreference(perfil: CopilotProfile) {
+    guardarPreferencia({ clave: clavePerfil, perfil });
+    try { localStorage.setItem(clavePerfil, perfil); } catch { /* La selección sigue activa en esta sesión. */ }
+  }
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [capabilities, setCapabilities] = useState<CopilotCapabilities | null>(null);
   // LibrerIA docs
@@ -417,6 +650,7 @@ export const AiCopilot = () => {
   const [showLibPanel, setShowLibPanel] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const enfocarEntrada = useCallback(() => inputRef.current?.focus(), []);
   const mobileHistoryButtonRef = useRef<HTMLButtonElement>(null);
   const mobileHistoryCloseRef = useRef<HTMLButtonElement>(null);
   const desktopHistoryButtonRef = useRef<HTMLButtonElement>(null);
@@ -426,7 +660,6 @@ export const AiCopilot = () => {
   const sendingRef = useRef(false);
   const localFailuresRef = useRef(new Map<string, { chatId: number | null; message: Message }>());
   const feedRef = useRef<HTMLDivElement>(null);
-  const latestMessageRef = useRef<HTMLDivElement>(null);
   const followNewMessagesRef = useRef(true);
   const pendingScrollRef = useRef<'start' | 'end' | 'latest' | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -471,7 +704,7 @@ export const AiCopilot = () => {
     if (!feed) return;
     const nearEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 48;
     followNewMessagesRef.current = nearEnd;
-    const latestTop = latestMessageRef.current?.getBoundingClientRect().top;
+    const latestTop = feed.querySelector('[data-copilot-latest="true"]')?.getBoundingClientRect().top;
     const viewport = feed.getBoundingClientRect();
     setShowJumpToLatest(isLoading || latestTop === undefined
       ? !nearEnd
@@ -480,8 +713,8 @@ export const AiCopilot = () => {
 
   const jumpToLatest = useCallback((moveFocus = false) => {
     const feed = feedRef.current;
-    const latest = latestMessageRef.current;
     if (!feed) return;
+    const latest = feed.querySelector<HTMLElement>('[data-copilot-latest="true"]');
     if (isLoading || !latest) {
       if (moveFocus) feed.focus({ preventScroll: true });
       feed.scrollTop = feed.scrollHeight;
@@ -490,6 +723,14 @@ export const AiCopilot = () => {
     if (moveFocus) latest.focus({ preventScroll: true });
     feed.scrollTop += latest.getBoundingClientRect().top - feed.getBoundingClientRect().top - 12;
   }, [isLoading]);
+
+  const anclarTarjeta = useCallback((elemento: HTMLElement) => {
+    const feed = feedRef.current;
+    if (feed && followNewMessagesRef.current) {
+      const top = elemento.getBoundingClientRect().top - feed.getBoundingClientRect().top;
+      if (top >= feed.clientHeight - 48) feed.scrollTop += top - 12;
+    }
+  }, []);
 
   useLayoutEffect(() => {
     const feed = feedRef.current;
@@ -539,7 +780,6 @@ export const AiCopilot = () => {
       })
       .catch(error => {
         if (!cancelled) {
-          console.error('Error cargando chats', error);
           setChatError(getCopilotErrorMessage(error));
         }
       })
@@ -566,9 +806,8 @@ export const AiCopilot = () => {
         ? history.map(fromHistory) : restoreMessages(chatId, history, capabilities);
       setMessages(restored);
       setShowSuggestions(restored[0]?.id === 'greeting');
-    } catch (error) {
+    } catch {
       if (requestVersion !== historyRequestRef.current) return;
-      console.error('Error cargando historial de chat', error);
       setChatError('No se pudo cargar este chat. Inténtalo de nuevo.');
     } finally {
       if (requestVersion === historyRequestRef.current) setIsLoadingMessages(false);
@@ -607,7 +846,7 @@ export const AiCopilot = () => {
         else startNewChat();
       }
     } catch (error) {
-      console.error('Error eliminando chat', error);
+      setChatError(getCopilotErrorMessage(error));
     }
   };
 
@@ -620,12 +859,13 @@ export const AiCopilot = () => {
       const renamed = await renameCopilotChat(chat.id, titulo);
       setChats(prev => prev.map(item => item.id === chat.id ? renamed : item));
     } catch (error) {
-      console.error('Error renombrando chat', error);
       setChatError(getCopilotErrorMessage(error));
     }
   };
 
-  const handleSend = async (textOverride?: string, retry?: Message, refreshMessageId?: number) => {
+  const handleSend = async (textOverride?: string, retry?: Message, refreshMessageId?: number,
+    confirmacion?: { aclaracion_message_id: number; aclaracion_indice: number }, perfilReintento?: 'terra' | 'sol',
+    visual?: CopilotTurnoVisual) => {
     const userText = (retry?.content ?? textOverride ?? input).trim();
     if (!userText || readOnlyChat || sendingRef.current || isLoadingChats || isLoadingMessages) return;
     sendingRef.current = true;
@@ -635,33 +875,56 @@ export const AiCopilot = () => {
     setChatError(null);
 
     const turn = retry?.turn ?? {
-      request_id: crypto.randomUUID(), model_preference: modelPreference, libreria_doc_ids: canUseLibrary ? [...selectedLibDocIds] : [],
+      request_id: crypto.randomUUID(), model_preference: perfilReintento ?? modelPreference, libreria_doc_ids: canUseLibrary ? [...selectedLibDocIds] : [],
       refresh_message_id: refreshMessageId,
+      perfil_reintento: perfilReintento,
+      ...confirmacion,
+      ...visual,
     };
     const userMessage: Message = { id: retry?.id ?? turn.request_id, role: 'user', content: userText, timestamp: retry?.timestamp ?? now(), turn };
     followNewMessagesRef.current = true;
     pendingScrollRef.current = 'end';
     setMessages(prev => retry ? prev.map(message => message.id === retry.id ? userMessage : message) : [...prev, userMessage]);
     setSendingRequestId(turn.request_id);
+    primeraTarjeta.current = null;
+    setAvance(avanceInicial());
     setIsLoading(true);
 
     try {
+      const inicioEnvio = relojEnvio();
+      inicioFlujo.current = inicioEnvio;
       const historyPayload = [{ role: 'user', content: userText }];
-      const response = await api.post<ChatSendResponse>('/copilot/chat', {
+      const resultado = await enviarCopilot<ChatSendResponse>({
         chat_id: originChatId,
         request_id: turn.request_id,
         structured: true,
         refresh_message_id: turn.refresh_message_id,
+        perfil_reintento: turn.perfil_reintento,
+        aclaracion_message_id: turn.aclaracion_message_id,
+        aclaracion_indice: turn.aclaracion_indice,
+        accion_message_id: turn.accion_message_id,
+        accion_id: turn.accion_id,
+        vista_fijada_id: turn.vista_fijada_id,
+        senal_id: turn.senal_id,
         history: historyPayload,
         model_preference: turn.model_preference,
         libreria_doc_ids: turn.libreria_doc_ids,
-      }, { timeout: 150_000 });
+      }, evento => setAvance(anterior => actualizarAvance(anterior, evento)));
+      const response = { data: resultado };
+      const medida = primeraTarjeta.current;
+      if (medida !== null && resultado.message_id && medida <= 600_000) {
+        void registrarPrimeraTarjeta(String(resultado.message_id), medida).catch(() => undefined);
+      }
 
       const aiMsg: Message = {
         id: response.data.message_id ? response.data.message_id.toString() : crypto.randomUUID(),
         role: 'ai',
         content: response.data.reply,
         result: response.data.resultado,
+        aclaracion: response.data.aclaracion,
+        ejecucion: response.data.ejecucion,
+        inicioEnvio: medida === null ? inicioEnvio : undefined,
+        opinion: response.data.message_id ? { valor: null, motivo: null } : undefined,
         timestamp: now(),
       };
       pendingScrollRef.current = followNewMessagesRef.current ? 'latest' : null;
@@ -692,7 +955,6 @@ export const AiCopilot = () => {
         });
       }
     } catch (error) {
-      console.error('Error calling copilot API:', error);
       const status = (error as ChatApiError).response?.status;
       const failure = !status
         ? 'No se pudo confirmar la respuesta. Reintentar comprobará si ya está guardada.'
@@ -701,6 +963,7 @@ export const AiCopilot = () => {
       localFailuresRef.current.set(turn.request_id, { chatId: originChatId, message: failedMessage });
       setMessages(prev => prev.map(message => message.id === userMessage.id ? failedMessage : message));
     } finally {
+      inicioFlujo.current = null;
       sendingRef.current = false;
       setSendingRequestId(null);
       setIsLoading(false);
@@ -722,11 +985,62 @@ export const AiCopilot = () => {
       link.parentNode?.removeChild(link);
       window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
     } catch (error) {
-      console.error('Error descargando archivo', error);
-      setChatError(getCopilotErrorMessage(error));
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      setChatError(status === 409
+        ? 'No se puede descargar esta respuesta antigua. Pulsa «Regenerar con datos actuales».'
+        : getCopilotErrorMessage(error));
     } finally {
       setExportingMessage(null);
     }
+  };
+
+  const descargarInformeRouter = async () => {
+    setDescargandoRouter(true);
+    try {
+      const { data } = await api.get<Blob>('/copilot/router/informe-semanal?formato=md', { responseType: 'blob' });
+      const url = URL.createObjectURL(data);
+      const enlace = document.createElement('a');
+      enlace.href = url;
+      enlace.download = 'copilot-router-semanal.md';
+      enlace.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setChatError('No se pudo descargar el informe semanal de Copilot.');
+    } finally {
+      setDescargandoRouter(false);
+    }
+  };
+
+  const elegirAccion = (messageId: string, accion: CopilotAccion) => {
+    const visual = turnoParaAccion(Number(messageId), accion);
+    if (visual) void handleSend(accion.texto ?? accion.etiqueta, undefined, undefined, undefined, undefined, visual);
+  };
+
+  const invertirVista = async (messageId: string) => {
+    setGuardandoAccion(true);
+    setChatError(null);
+    try {
+      const previa = vistas.find(v => v.refresh_message_id === Number(messageId));
+      if (previa) {
+        await quitarCopilotVista(previa.id);
+        setVistas(actual => actual.filter(v => v.id !== previa.id));
+      } else {
+        const nueva = await fijarCopilotVista(Number(messageId));
+        setVistas(actual => [nueva, ...actual.filter(v => v.id !== nueva.id)]);
+      }
+    } catch (error) {
+      setChatError(getCopilotErrorMessage(error));
+    } finally { setGuardandoAccion(false); }
+  };
+
+  const alternarBriefing = async (activo: boolean) => {
+    setGuardandoAccion(true);
+    try {
+      await cambiarCopilotBriefing(activo);
+      setBriefing(anterior => anterior ? { ...anterior, activo, senales: activo ? anterior.senales : [] } : null);
+    } catch (error) {
+      setChatError(getCopilotErrorMessage(error));
+    } finally { setGuardandoAccion(false); }
   };
 
   const downloadChatExport = async (format: 'csv' | 'xlsx' | 'pdf') => {
@@ -743,7 +1057,6 @@ export const AiCopilot = () => {
       link.parentNode?.removeChild(link);
       window.URL.revokeObjectURL(url);
     } catch (error) {
-      console.error('Error exportando conversación', error);
       setChatError(getCopilotErrorMessage(error));
     } finally {
       setExportingChat(null);
@@ -805,7 +1118,6 @@ export const AiCopilot = () => {
         setUploadError(null);
       }
     } catch (error: unknown) {
-      console.error('Error subiendo archivo:', error);
       setUploadError(getCopilotErrorMessage(error));
     } finally {
       setIsUploading(false);
@@ -828,8 +1140,9 @@ export const AiCopilot = () => {
 
   const activeModel = MODEL_OPTIONS.find(m => m.value === modelPreference)!;
 
+
   return (
-    <div className="copilot-apple relative flex h-[calc(100dvh-6rem)] w-full min-w-0 flex-col gap-2 lg:flex-row lg:gap-5 animate-in fade-in duration-500">
+    <div className="copilot-apple relative flex h-[calc(100dvh-6rem)] w-full min-w-0 flex-col gap-2 lg:flex-row lg:gap-5 motion-safe:animate-in motion-safe:fade-in duration-500">
 
       {/* Botón Móvil Sidebar */}
       <div className="lg:hidden mb-2 flex items-center justify-between">
@@ -899,7 +1212,7 @@ export const AiCopilot = () => {
                   disabled={Boolean(exportingChat) || isLoading}
                   className="inline-flex min-h-9 items-center justify-center gap-1 rounded-[9px] bg-[#f5f5f7] px-2 py-1.5 text-[11px] font-medium text-[#424245] transition-colors hover:text-[#0071e3] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-slate-800 dark:text-slate-300 dark:hover:text-brand-cyan"
                 >
-                  {exportingChat === format ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+                  {exportingChat === format ? <Loader2 size={12} className="motion-safe:animate-spin" /> : <Download size={12} />}
                   {format.toUpperCase()}
                 </button>
               ))}
@@ -909,7 +1222,7 @@ export const AiCopilot = () => {
 
         <div className="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-1">
           {isLoadingChats ? (
-            <div className="flex justify-center py-8"><Loader2 className="animate-spin text-brand-blue dark:text-brand-cyan" size={24} /></div>
+            <div className="flex justify-center py-8"><Loader2 className="motion-safe:animate-spin text-brand-blue dark:text-brand-cyan" size={24} /></div>
           ) : chats.length === 0 ? (
             <p className="text-center text-slate-500 text-sm py-8">No hay chats recientes</p>
           ) : (
@@ -928,10 +1241,10 @@ export const AiCopilot = () => {
                   {drafts[draftKey(chat.id)]?.text && <span className="shrink-0 text-[10px] text-slate-500 dark:text-slate-400">Borrador</span>}
                 </button>
                 {!chat.nombre_usuario && <div className="flex items-center lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 transition-opacity">
-                  <button disabled={isLoading} onClick={(e) => handleRenameChat(e, chat)} className="p-1.5 text-slate-400 hover:text-brand-blue dark:hover:text-brand-cyan hover:bg-brand-blue/10 dark:hover:bg-brand-cyan/10 rounded-md transition-all" title="Renombrar chat" aria-label="Renombrar chat">
+                  <button disabled={isLoading} onClick={(e) => handleRenameChat(e, chat)} className="p-1.5 text-slate-400 hover:text-brand-blue dark:hover:text-brand-cyan hover:bg-brand-blue/10 dark:hover:bg-brand-cyan/10 rounded-md motion-safe:transition-all" title="Renombrar chat" aria-label="Renombrar chat">
                     <Pencil size={14} />
                   </button>
-                  <button disabled={isLoading} onClick={(e) => handleDeleteChat(e, chat.id)} className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-md transition-all" title="Eliminar chat" aria-label="Eliminar chat">
+                  <button disabled={isLoading} onClick={(e) => handleDeleteChat(e, chat.id)} className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-md motion-safe:transition-all" title="Eliminar chat" aria-label="Eliminar chat">
                     <Trash2 size={14} />
                   </button>
                 </div>}
@@ -940,6 +1253,29 @@ export const AiCopilot = () => {
           )}
         </div>
 
+        {vistas.length > 0 && <details className="border-t border-slate-200 px-4 py-2 dark:border-slate-800">
+          <summary className="cursor-pointer text-xs font-semibold">Vistas fijadas ({vistas.length})</summary>
+          <ul className="mt-2 max-h-48 space-y-2 overflow-auto text-xs">{vistas.map(v => (
+            <li key={v.id} className="rounded border border-slate-200 p-2 dark:border-slate-700">
+              <p>{v.titulo}</p>
+              <p className="text-slate-500">{v.filtros.map(f => `${f.nombre}: ${f.valor}`).join(' · ')}</p>
+              <button type="button" disabled={isLoading || readOnlyChat} className="min-h-8 text-[#0071e3] dark:text-brand-cyan"
+                onClick={() => handleSend('Actualizar vista fijada', undefined, v.refresh_message_id, undefined, undefined, { vista_fijada_id: v.id })}>Actualizar vista</button>
+              <button type="button" disabled={guardandoAccion} className="ml-3 min-h-8 text-slate-500"
+                onClick={() => invertirVista(String(v.refresh_message_id))}>Quitar vista fijada</button>
+            </li>
+          ))}</ul>
+        </details>}
+        {canUseBriefing && briefing && <button type="button" disabled={guardandoAccion}
+          className="min-h-10 border-t border-slate-200 px-4 text-left text-xs dark:border-slate-800"
+          onClick={() => alternarBriefing(!briefing.activo)}>{briefing.activo ? 'Desactivar briefing' : 'Activar briefing'}</button>}
+        {access.es_admin && (
+          <button type="button" onClick={descargarInformeRouter} disabled={descargandoRouter}
+            className="flex min-h-11 w-full items-center gap-2 border-t border-slate-200 px-4 text-left text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800">
+            <Download size={14} aria-hidden="true" />
+            {descargandoRouter ? 'Descargando informe…' : 'Informe semanal de enrutado'}
+          </button>
+        )}
         {/* LibrerIA Panel en sidebar */}
         {canUseLibrary && libDocs.length > 0 && (
           <div className="border-t border-slate-200 dark:border-slate-800">
@@ -954,7 +1290,7 @@ export const AiCopilot = () => {
                   <span className="bg-brand-cyan text-brand-dark rounded-full px-1.5 py-0.5 text-[10px] font-bold">{selectedLibDocIds.length}</span>
                 )}
               </span>
-              <ChevronDown size={14} className={`transition-transform ${showLibPanel ? 'rotate-180' : ''}`} />
+              <ChevronDown size={14} className={`motion-safe:transition-transform ${showLibPanel ? 'rotate-180' : ''}`} />
             </button>
             {showLibPanel && (
               <div className="p-3 space-y-1 max-h-48 overflow-y-auto custom-scrollbar">
@@ -1021,19 +1357,34 @@ export const AiCopilot = () => {
 
         {/* Feed de mensajes */}
         <div ref={feedRef} onScroll={syncFeedPosition} tabIndex={-1} className="min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto p-3 sm:p-5 md:p-7 custom-scrollbar" aria-label="Mensajes de la conversación">
+          {!readOnlyChat && briefing?.activo && briefing.senales.length > 0 && (
+            <section aria-label="Briefing de Control IA" className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+              <h2 className="text-sm font-semibold">{briefing.primera_visita ? 'Primer vistazo · últimos 7 días' : 'Desde tu última visita'}</h2>
+              <ul className="mt-2 space-y-2 text-xs">{briefing.senales.map(s => (
+                <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+                  <div><p>{s.titulo} · {s.impacto_eur.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })}</p>
+                    <p className="text-slate-500">{s.cita}</p></div>
+                  <button type="button" disabled={isLoading} onClick={() => handleSend(`Analizar señal: ${s.titulo}`, undefined,
+                    undefined, undefined, undefined, { senal_id: s.id })}
+                    aria-label={`Analizar señal: ${s.titulo}`} className="min-h-9 rounded border border-slate-300 px-3 dark:border-slate-700">Analizar</button>
+                </li>
+              ))}</ul>
+            </section>
+          )}
           {isLoadingChats || isLoadingMessages ? (
             <div className="h-full flex items-center justify-center text-slate-500 dark:text-slate-400">
               <div className="flex items-center gap-3 text-sm">
-                <Loader2 size={18} className="animate-spin text-brand-blue dark:text-brand-cyan" />
+                <Loader2 size={18} className="motion-safe:animate-spin text-brand-blue dark:text-brand-cyan" />
                 Cargando conversación...
               </div>
             </div>
           ) : (
           messages.map(rawMessage => {
             const msg = rawMessage.id === 'greeting' ? { ...rawMessage, content: createGreetingMessage(capabilities).content } : rawMessage;
-            const Explanation = msg.result ? 'details' : 'div';
+            const Explanation = msg.result && !msg.ejecucion?.resumen_determinista ? 'details' : 'div';
+            const elegir = readOnlyChat ? undefined : (accion: CopilotAccion) => elegirAccion(msg.id, accion);
             return (
-            <div key={msg.id} ref={msg.id === latestMessage?.id ? latestMessageRef : undefined} tabIndex={-1} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <div key={msg.id} data-copilot-latest={msg.id === latestMessage?.id || undefined} tabIndex={-1} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div className={`flex min-w-0 gap-4 ${msg.role === 'user'
                 ? 'max-w-[90%] flex-row-reverse md:max-w-[75ch]'
                 : msg.result || hasAnalyticalLayout(msg.content)
@@ -1065,22 +1416,39 @@ export const AiCopilot = () => {
                     ) : (
                       <>
                         <CopyButton text={msg.content} />
+                        {msg.ejecucion?.interpretacion && (
+                          <div className="mb-3 flex flex-wrap items-center gap-x-3 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-600">
+                            <p><strong>Interpreté:</strong> {msg.ejecucion.interpretacion}</p>
+                            {!readOnlyChat && <button type="button" disabled={isLoading}
+                              className="min-h-9 rounded px-2 font-medium text-[#0071e3] focus-visible:outline-2 dark:text-brand-cyan"
+                              onClick={() => {
+                                void registrarContratoErroneo(msg.id).catch(() => {
+                                  setChatError('No se pudo registrar la valoración. Puedes reformular la pregunta igualmente.');
+                                });
+                                const pregunta = messages.find(item => item.role === 'user' &&
+                                  item.id === String(msg.ejecucion?.pregunta_id))?.content;
+                                // Conservar un borrador activo; no reenviar nada automáticamente.
+                                updateDraft({ text: input.trim() ? input : pregunta ?? '', editing: true });
+                                enfocarEntrada();
+                              }}>No era esto</button>}
+                          </div>
+                        )}
                         {msg.result?.perfil === 'ejecutivo_fiscal' ? (
                           <>
                             <CopilotFiscalIntro result={msg.result} />
                             <CopilotFiscalCards result={msg.result} />
-                            <CopilotResultMeta result={msg.result} />
+                            <CopilotResultMeta result={msg.result} elegir={elegir} deshabilitado={isLoading} />
                           </>
                         ) : (
                           <>
-                            {msg.result && <CopilotResultMeta result={msg.result} />}
+                            {msg.result && <CopilotResultMeta result={msg.result} elegir={elegir} deshabilitado={isLoading} />}
                             {msg.result ? <CopilotResultCards result={msg.result} /> : <CopilotMetricCards content={msg.content} />}
                           </>
                         )}
-                        <CopilotChartFromMessage content={msg.content} result={msg.result} />
-                        {msg.result && <CopilotResultTables result={msg.result} />}
+                        <CopilotChartFromMessage content={msg.content} result={msg.result} elegir={elegir} deshabilitado={isLoading} />
+                        {msg.result && <CopilotResultTables result={msg.result} elegir={elegir} deshabilitado={isLoading} />}
                         {msg.result?.perfil !== 'ejecutivo_fiscal' && <Explanation className={msg.result ? 'copilot-markdown mt-4 max-w-none rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700' : 'copilot-markdown max-w-none'}>
-                          {msg.result && <summary className="cursor-pointer text-sm font-semibold">Explicación y notas del análisis</summary>}
+                          {Explanation === 'details' && <summary className="cursor-pointer text-sm font-semibold">Explicación y notas del análisis</summary>}
                           <ReactMarkdown
                             remarkPlugins={[remarkGfm]}
                             rehypePlugins={[rehypeSanitize]}
@@ -1125,7 +1493,49 @@ export const AiCopilot = () => {
                             {cleanCopilotContent(msg.content)}
                           </ReactMarkdown>
                         </Explanation>}
-                          {!readOnlyChat && <CopilotFollowups content={msg.content} onSelect={handleSend} disabled={isLoading} />}
+                          {!readOnlyChat && !!msg.aclaracion?.opciones.length && (
+                            <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Opciones de aclaración">
+                              {msg.aclaracion.opciones.map((opcion, i) => (
+                                <button key={i} type="button" disabled={isLoading}
+                                  onClick={() => handleSend(opcion.pregunta, undefined, undefined, opcion.indice === undefined ? undefined :
+                                    { aclaracion_message_id: Number(msg.id), aclaracion_indice: opcion.indice })}
+                                  className="min-h-10 rounded-lg border border-slate-300 px-3 text-sm hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:hover:bg-slate-700">
+                                  {opcion.etiqueta}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {!readOnlyChat && (msg.result?.interaccion?.sugerencias.length ? (
+                            <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Sugerencias basadas en resultados">
+                              {msg.result.interaccion.sugerencias.map(accion => (
+                                <button key={accion.id} type="button" disabled={isLoading} onClick={() => elegirAccion(msg.id, accion)}
+                                  className="min-h-9 rounded-full border border-blue-200 px-3 text-xs dark:border-slate-600">{accion.etiqueta}</button>
+                              ))}
+                            </div>
+                          ) : <CopilotFollowups content={msg.content} onSelect={handleSend} disabled={isLoading} />)}
+                          {!readOnlyChat && msg.result?.interaccion?.fijable && (
+                            <button type="button" disabled={guardandoAccion} onClick={() => invertirVista(msg.id)}
+                              aria-pressed={vistas.some(v => v.refresh_message_id === Number(msg.id))}
+                              className="mt-2 min-h-9 rounded border border-slate-300 px-3 text-xs dark:border-slate-600">
+                              {vistas.some(v => v.refresh_message_id === Number(msg.id)) ? 'Quitar vista fijada' : 'Fijar respuesta'}
+                            </button>
+                          )}
+                          {msg.ejecucion && (
+                            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                              <span>Perfil: {MODEL_OPTIONS.find(opt => opt.value === msg.ejecucion?.perfil)?.label}</span>
+                              {!readOnlyChat && msg.ejecucion.reintentos.map(perfil => (
+                                <button key={perfil} type="button" disabled={isLoading}
+                                  onClick={() => handleSend(perfil === 'sol' ? 'Repetir con análisis profundo' : 'Reintentar con Terra',
+                                    undefined, Number(msg.id), undefined, perfil)}
+                                  className="min-h-8 rounded px-2 underline underline-offset-2 hover:text-[#0071e3] disabled:opacity-50">
+                                  {perfil === 'sol' ? 'Repetir con análisis profundo' : 'Reintentar con Terra'}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {!readOnlyChat && msg.opinion && <OpinionRespuesta id={msg.id} inicial={msg.opinion} />}
+                          {!readOnlyChat && msg.inicioEnvio !== undefined && tieneTarjetas(msg) &&
+                            <MedirPrimeraTarjeta id={msg.id} inicio={msg.inicioEnvio} />}
                           {!readOnlyChat && (msg.result ? (
                             <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-700">
                               <p className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-300">Descargar este resultado guardado</p>
@@ -1147,19 +1557,25 @@ export const AiCopilot = () => {
                           ) : (hasCopilotExport(msg.content) || hasCopilotReport(msg.content)) && (
                             <div className="mt-4 flex flex-wrap gap-3 border-t border-black/[0.08] pt-4 dark:border-slate-700/50">
                               {hasCopilotExport(msg.content) && !hasCopilotReport(msg.content) && (
-                                <p className="basis-full text-xs text-slate-600 dark:text-slate-400">Esta respuesta antigua no conserva una copia de los datos. Su descarga vuelve a consultar la base y puede diferir de lo mostrado.</p>
+                                <p className="basis-full text-xs text-slate-600 dark:text-slate-400">Esta respuesta antigua no conserva una copia de los datos. Solo se puede descargar si su consulta pertenece al catálogo aprobado. Las cifras pueden diferir de lo mostrado.</p>
+                              )}
+                              {Number.isInteger(Number(msg.id)) && (
+                                <button type="button" disabled={isLoading || readOnlyChat} className="min-h-10 rounded-[10px] px-4 py-2 text-[13px] text-[#0071e3] dark:text-brand-cyan"
+                                  onClick={() => handleSend('Regenerar con datos actuales', undefined, Number(msg.id))}>
+                                  Regenerar con datos actuales
+                                </button>
                               )}
                               {hasCopilotExport(msg.content) && (
                                 <button onClick={() => downloadExport(msg.id, 'csv')} disabled={Boolean(exportingMessage)} className="inline-flex min-h-10 items-center gap-2 rounded-[10px] bg-[#f5f5f7] px-4 py-2 text-[13px] font-medium text-[#424245] transition-colors hover:text-[#0071e3] disabled:opacity-50 dark:bg-slate-700 dark:text-slate-300">
-                                  {exportingMessage === `${msg.id}-csv` ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />} Descargar CSV
+                                  {exportingMessage === `${msg.id}-csv` ? <Loader2 size={16} className="motion-safe:animate-spin" /> : <Download size={16} />} Descargar CSV
                                 </button>
                               )}
                               <button onClick={() => downloadExport(msg.id, 'xlsx')} disabled={Boolean(exportingMessage)} className="inline-flex min-h-10 items-center gap-2 rounded-[10px] bg-[#0071e3] px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-[#0077ed] disabled:opacity-50">
-                                {exportingMessage === `${msg.id}-xlsx` ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />} {hasCopilotReport(msg.content) ? 'Descargar informe Excel' : 'Descargar Excel (.xlsx)'}
+                                {exportingMessage === `${msg.id}-xlsx` ? <Loader2 size={16} className="motion-safe:animate-spin" /> : <Download size={16} />} {hasCopilotReport(msg.content) ? 'Descargar informe Excel' : 'Descargar Excel (.xlsx)'}
                               </button>
                               {hasCopilotReport(msg.content) && (
                                 <button onClick={() => downloadExport(msg.id, 'pdf')} disabled={Boolean(exportingMessage)} className="inline-flex min-h-10 items-center gap-2 rounded-[10px] bg-[#f5f5f7] px-4 py-2 text-[13px] font-medium text-[#424245] transition-colors hover:text-[#0071e3] disabled:opacity-50 dark:bg-slate-700 dark:text-slate-300">
-                                  {exportingMessage === `${msg.id}-pdf` ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />} Descargar informe PDF
+                                  {exportingMessage === `${msg.id}-pdf` ? <Loader2 size={16} className="motion-safe:animate-spin" /> : <FileText size={16} />} Descargar informe PDF
                                 </button>
                               )}
                             </div>
@@ -1195,7 +1611,7 @@ export const AiCopilot = () => {
                         onClick={() => {
                           if (input.trim() && input !== msg.content && !window.confirm('¿Sustituir el borrador actual por esta pregunta?')) return;
                           updateDraft({ text: msg.content, editing: true });
-                          inputRef.current?.focus();
+                          enfocarEntrada();
                         }}
                         disabled={isLoading}
                         title="Editar una copia de esta pregunta antes de enviarla"
@@ -1212,7 +1628,7 @@ export const AiCopilot = () => {
             </div>
           ); }))}
 
-          {isLoading && <ThinkingIndicator />}
+          {isLoading && <ThinkingIndicator avance={avance} tarjetaPintada={tarjetaPintada} anclarTarjeta={anclarTarjeta} />}
           {readOnlyChat && !isLoadingChats && !isLoadingMessages && !chatError && messages.length === 0 && (
             <p className="py-6 text-center text-sm text-slate-500">Esta conversación aún no tiene mensajes.</p>
           )}
@@ -1270,7 +1686,7 @@ export const AiCopilot = () => {
                   onClick={() => setModelPreference(opt.value)}
                   aria-pressed={modelPreference === opt.value}
                   title={opt.desc}
-                  className={`flex min-h-8 items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[12px] font-medium transition-all ${
+                  className={`flex min-h-8 items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[12px] font-medium motion-safe:transition-all ${
                     modelPreference === opt.value
                       ? 'bg-white text-[#0071e3] shadow-[0_1px_2px_rgba(0,0,0,0.1)] dark:bg-slate-700 dark:text-brand-cyan'
                       : 'text-[#6e6e73] hover:text-[#1d1d1f] dark:text-slate-400 dark:hover:text-slate-300'
@@ -1311,7 +1727,7 @@ export const AiCopilot = () => {
               aria-label="Enviar pregunta"
               className="absolute bottom-3 right-3 rounded-[10px] bg-[#0071e3] p-2.5 text-white transition-colors hover:bg-[#0077ed] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-brand-cyan dark:text-brand-dark"
             >
-              {isLoading ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />}
+              {isLoading ? <Loader2 size={20} className="motion-safe:animate-spin" /> : <Send size={20} />}
             </button>
           </div>
           <p className="text-center text-slate-500 text-[10px] md:text-xs mt-2">
@@ -1355,7 +1771,7 @@ export const AiCopilot = () => {
                     disabled={!businessContextReady || isLoadingContext || isUploading || isSavingContext}
                     className="flex min-h-9 items-center gap-2 rounded-[10px] bg-[#f5f5f7] px-3 py-1.5 text-[13px] font-medium text-[#424245] transition-colors hover:text-[#0071e3] disabled:opacity-50 dark:bg-slate-700 dark:text-slate-200"
                   >
-                    {isUploading ? <Loader2 size={14} className="animate-spin" /> : <Paperclip size={14} />}
+                    {isUploading ? <Loader2 size={14} className="motion-safe:animate-spin" /> : <Paperclip size={14} />}
                     {isUploading ? 'Procesando...' : 'Adjuntar Documento'}
                   </button>
                 </div>
@@ -1390,7 +1806,7 @@ export const AiCopilot = () => {
                 disabled={!businessContextReady || isLoadingContext || isUploading || isSavingContext}
                 className="flex min-h-10 items-center gap-2 rounded-[10px] bg-[#0071e3] px-5 text-[14px] font-medium text-white transition-colors hover:bg-[#0077ed] disabled:opacity-70 dark:bg-[#0a84ff]"
               >
-                {isSavingContext ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                {isSavingContext ? <Loader2 size={16} className="motion-safe:animate-spin" /> : <Save size={16} />}
                 {isSavingContext ? 'Guardando...' : 'Guardar Contexto'}
               </button>
             </div>

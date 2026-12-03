@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import text
+from .sql_scope import join_cliente
 from sqlalchemy.orm import Session
 
 from .agent_signals import build_evidence_bundle
@@ -96,11 +97,11 @@ def collect_evidence(db: Session, empresa_id: int, plan: list[str], bundle: dict
             current_price = current_sales / current_units if current_units else 0
             evidence[key] = {"query": item, "data": [{"precio_medio_base_eur": base_price, "precio_medio_actual_eur": current_price, "efecto_volumen_eur": (current_units - base_units) * base_price, "efecto_precio_eur": (current_price - base_price) * current_units}]}
         elif item == "family_top_customers":
-            evidence[key] = {"query": item, "data": _query(db, """
+            evidence[key] = {"query": item, "data": _query(db, f"""
                 SELECT COALESCE(c.nombre,'Cliente sin identificar') cliente,
                   SUM(CASE WHEN v.fecha_venta BETWEEN :cs AND :ce THEN v.ingreso_total ELSE 0 END) ventas_actuales_eur,
                   SUM(CASE WHEN v.fecha_venta BETWEEN :ps AND :pe THEN v.ingreso_total ELSE 0 END) ventas_base_eur
-                FROM ventas_historicas v JOIN productos p ON p.id=v.producto_id LEFT JOIN clientes c ON c.id=v.cliente_id
+                FROM ventas_historicas v JOIN productos p ON p.id=v.producto_id {join_cliente("v", opcional=True)}
                 WHERE p.empresa_id=:empresa_id AND p.familia=:family AND v.fecha_venta BETWEEN :ps AND :ce
                 GROUP BY COALESCE(c.nombre,'Cliente sin identificar') ORDER BY (SUM(CASE WHEN v.fecha_venta BETWEEN :cs AND :ce THEN v.ingreso_total ELSE 0 END)-SUM(CASE WHEN v.fecha_venta BETWEEN :ps AND :pe THEN v.ingreso_total ELSE 0 END)) ASC LIMIT 5
             """, params)}

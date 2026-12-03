@@ -5,6 +5,7 @@ import pandas as pd
 from typing import Optional, List
 from pydantic import BaseModel
 from sqlalchemy import text
+from ..sql_scope import join_cliente
 from sqlalchemy.orm import Session
 from ..database import get_db
 from .. import schemas, services
@@ -73,11 +74,11 @@ def get_sales_explorer(
         current_user.empresa_id, fecha_desde, fecha_hasta, busqueda, familia, marca, seccion, product_manager,
         tipo_cliente, kd, comercial_cliente, comercial_factura,
     )
-    joins = "FROM ventas_historicas v JOIN productos p ON p.id = v.producto_id LEFT JOIN clientes c ON c.id = v.cliente_id"
+    joins = "FROM ventas_historicas v JOIN productos p ON p.id = v.producto_id " + join_cliente("v", opcional=True)
     totals = db.execute(text(f"""
         SELECT COALESCE(SUM(v.ingreso_total), 0) ventas_eur, COALESCE(SUM(v.cantidad_vendida), 0) unidades,
                COALESCE(SUM(v.margen_bruto_eur), 0) margen_eur, COALESCE(SUM(v.margen_destino_eur), 0) mgd_eur,
-               COUNT(DISTINCT v.producto_id) skus, COUNT(DISTINCT v.cliente_id) clientes
+               COUNT(DISTINCT v.producto_id) skus, COUNT(DISTINCT c.id) clientes
         {joins} WHERE {where_clause}
     """), params).mappings().one()
     group_by = """v.fecha_venta, p.sku, p.nombre, p.familia, p.marca, p.seccion, p.product_manager,
@@ -131,7 +132,7 @@ def get_sales_explorer_options(current_user: Usuario = Depends(get_current_user)
     for key, column in dimensions.items():
         options[key] = [row[0] for row in db.execute(text(f"""
             SELECT DISTINCT TRIM({column}) FROM ventas_historicas v
-            JOIN productos p ON p.id = v.producto_id LEFT JOIN clientes c ON c.id = v.cliente_id
+            JOIN productos p ON p.id = v.producto_id {join_cliente("v", opcional=True)}
             WHERE p.empresa_id = :empresa_id AND NULLIF(TRIM({column}), '') IS NOT NULL ORDER BY TRIM({column})
         """), {"empresa_id": current_user.empresa_id}).all()]
     coverage = db.execute(text("""

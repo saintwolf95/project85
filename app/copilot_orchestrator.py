@@ -6,6 +6,7 @@ import re
 import unicodedata
 from typing import Any
 from zoneinfo import ZoneInfo
+from .sql_scope import join_cliente
 
 from .analitica_ventas import crear_cte_abc_ventas, es_pregunta_gerencial, rango_clasificacion_abc
 
@@ -36,6 +37,9 @@ class IntentoSemantico:
     limites_dimensiones: dict[str, int] = field(default_factory=dict)
     ordenes_dimensiones: dict[str, str] = field(default_factory=dict)
     metricas_solicitadas: tuple[str, ...] = ()
+    plan_respuesta: str | None = None
+    plan_comparacion: str | None = None
+    plan_direccion: str | None = None
 
 
 def serializar_intento(intento: IntentoSemantico | None) -> dict[str, Any] | None:
@@ -64,6 +68,8 @@ def serializar_intento(intento: IntentoSemantico | None) -> dict[str, Any] | Non
         "limites_dimensiones": intento.limites_dimensiones,
         "ordenes_dimensiones": intento.ordenes_dimensiones,
         "metricas_solicitadas": list(intento.metricas_solicitadas),
+        **({"plan_respuesta": intento.plan_respuesta, "plan_comparacion": intento.plan_comparacion,
+            "plan_direccion": intento.plan_direccion} if intento.plan_respuesta else {}),
     }
 
 
@@ -105,6 +111,9 @@ def restaurar_intento(datos: dict[str, Any] | None) -> IntentoSemantico | None:
         limites_dimensiones={k: v for k, v in (datos.get("limites_dimensiones") or {}).items() if k in DIMENSIONES_MULTIPLES and isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 50} if isinstance(datos.get("limites_dimensiones"), dict) else {},
         ordenes_dimensiones={k: v for k, v in (datos.get("ordenes_dimensiones") or {}).items() if k in DIMENSIONES_MULTIPLES and v in {"asc", "desc"}} if isinstance(datos.get("ordenes_dimensiones"), dict) else {},
         metricas_solicitadas=tuple(m for m in datos.get("metricas_solicitadas", []) if m in {"ventas_eur", "ventas_unidades", "margen_eur", "mgd_eur"}) if isinstance(datos.get("metricas_solicitadas"), list) else (),
+        plan_respuesta=datos.get("plan_respuesta"),
+        plan_comparacion=datos.get("plan_comparacion"),
+        plan_direccion=datos.get("plan_direccion"),
     )
 
 
@@ -1081,7 +1090,7 @@ def crear_consulta_semantica(intento: IntentoSemantico) -> tuple[str, dict[str, 
             usa_clientes = any(campo in intento.parametros for campo in {
                 "cliente_pk", "nombre_cliente", "tipo_cliente", "comercial_cliente",
             })
-            join_clientes = "LEFT JOIN clientes c ON c.id = vh.cliente_id" if usa_clientes else ""
+            join_clientes = join_cliente("vh", opcional=True) if usa_clientes else ""
             join_metricas_mensuales = (
                 "LEFT JOIN producto_metricas pm ON pm.producto_id = p.id"
                 if any(campo in intento.parametros for campo in ("xyz", "matriz_abc")) else ""
@@ -1152,8 +1161,8 @@ def crear_consulta_semantica(intento: IntentoSemantico) -> tuple[str, dict[str, 
         } or any(campo in intento.parametros for campo in {
             "cliente_pk", "nombre_cliente", "tipo_cliente", "comercial_cliente",
         })
-        join_clientes = " LEFT JOIN clientes c ON c.id = vh.cliente_id" if usa_clientes else ""
-        columna_clientes = ", COUNT(DISTINCT vh.cliente_id) AS clientes" if usa_clientes else ""
+        join_clientes = " " + join_cliente("vh", opcional=True) if usa_clientes else ""
+        columna_clientes = ", COUNT(DISTINCT c.id) AS clientes" if usa_clientes else ""
         prefijo_abc = crear_cte_abc_ventas() if usa_abc_dinamico else ""
         join_abc = " LEFT JOIN clasificacion_abc ca ON ca.producto_id = p.id" if usa_abc_dinamico else ""
         if intento.agrupacion == "sku":

@@ -9,6 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
+from .sql_scope import join_cliente
 from sqlalchemy.orm import Session
 
 from .agent_metrics import build_company_data_readiness
@@ -174,7 +175,7 @@ def build_agent_studies(db: Session, empresa_id: int, agent_name: str) -> dict[s
         row["variacion_pct"] = (current - previous) / previous * 100 if previous else None
         row["mgd_pct"] = _number(row["mgd_actual"]) / abs(current) * 100 if current else 0
 
-    clients = _rows(db, """
+    clients = _rows(db, f"""
         SELECT c.cliente_pk, c.nombre AS cliente, COALESCE(c.tipo_cliente, 'Sin tipo') AS tipo_cliente,
                COALESCE(c.comercial_cliente, 'Sin comercial asignado') AS comercial_asignado,
                SUM(vh.ingreso_total) AS ventas_eur,
@@ -182,7 +183,7 @@ def build_agent_studies(db: Session, empresa_id: int, agent_name: str) -> dict[s
                COUNT(DISTINCT vh.producto_id) AS articulos
         FROM ventas_historicas vh
         JOIN productos p ON p.id = vh.producto_id
-        JOIN clientes c ON c.id = vh.cliente_id
+        {join_cliente("vh")}
         WHERE p.empresa_id = :empresa_id AND vh.fecha_venta >= :start_30
         GROUP BY c.id, c.cliente_pk, c.nombre, c.tipo_cliente, c.comercial_cliente
         ORDER BY ventas_eur DESC
@@ -194,15 +195,16 @@ def build_agent_studies(db: Session, empresa_id: int, agent_name: str) -> dict[s
         row["share_pct"] = sales / total_client_sales * 100 if total_client_sales else None
         row["mgd_pct"] = _number(row["mgd_eur"]) / abs(sales) * 100 if sales else 0
 
-    managers = _rows(db, """
+    managers = _rows(db, f"""
         SELECT COALESCE(p.product_manager, 'Sin PM') AS product_manager,
                SUM(vh.ingreso_total) AS ventas_eur,
                SUM(vh.margen_destino_eur) AS mgd_eur,
                SUM(vh.cantidad_vendida) AS unidades,
                COUNT(DISTINCT p.id) AS articulos,
-               COUNT(DISTINCT vh.cliente_id) AS clientes
+               COUNT(DISTINCT c.id) AS clientes
         FROM ventas_historicas vh
         JOIN productos p ON p.id = vh.producto_id
+        {join_cliente("vh", opcional=True)}
         WHERE p.empresa_id = :empresa_id AND vh.fecha_venta >= :start_30
         GROUP BY COALESCE(p.product_manager, 'Sin PM')
         ORDER BY ventas_eur DESC LIMIT 30

@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import text
+from .sql_scope import join_cliente
 from sqlalchemy.orm import Session
 
 from . import services
@@ -287,7 +288,7 @@ def office_viva_drill(db: Session, empresa_id: int, *, chart: str, key: str,
                    COALESCE(SUM(CASE WHEN v.fecha_venta BETWEEN :cs AND :ce THEN v.ingreso_total ELSE 0 END), 0) sales,
                    COALESCE(SUM(CASE WHEN v.fecha_venta BETWEEN :ps AND :pe THEN v.ingreso_total ELSE 0 END), 0) previous
             FROM ventas_historicas v JOIN productos p ON p.id = v.producto_id
-            LEFT JOIN clientes c ON c.id = v.cliente_id
+            {join_cliente("v", opcional=True)}
             WHERE p.empresa_id = :empresa_id AND {customer_expression} = :customer
               AND ((v.fecha_venta BETWEEN :cs AND :ce) OR (v.fecha_venta BETWEEN :ps AND :pe)) {PRODUCT_FILTER_SQL}
             GROUP BY COALESCE(NULLIF(TRIM(p.seccion), ''), 'Sin sección')

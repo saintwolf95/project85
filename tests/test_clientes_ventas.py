@@ -8,7 +8,7 @@ from datetime import date
 from fastapi import HTTPException
 from openpyxl import Workbook
 
-from app.routers.data_import import DATASET_CONFIG, MAX_IMPORT_ROWS, _canonicalize_headers, _margin_percentage_with_loss_floor, _parse_number, _parse_percentage, _read_csv, _read_xlsx, _resolve_sales_mode, _validate_rows, _validate_xlsx_archive, _validation_response
+from app.routers.data_import import DATASET_CONFIG, MAX_IMPORT_ROWS, _canonicalize_headers, _margin_percentage, _parse_number, _parse_percentage, _read_csv, _read_xlsx, _resolve_sales_mode, _validate_rows, _validate_xlsx_archive, _validation_response
 
 
 class ClientesVentasTests(unittest.TestCase):
@@ -205,11 +205,12 @@ class ClientesVentasTests(unittest.TestCase):
         self.assertEqual(rows[0]["nombre"], 'MONITOR 27" IPS, HDMI')
         self.assertEqual(rows[0]["sku"], "SKU-001")
 
-    def test_ancla_perdida_sin_venta_a_menos_doscientos_por_ciento(self):
-        self.assertEqual(_margin_percentage_with_loss_floor(-12.0, 0.0), -200.0)
-        self.assertEqual(_margin_percentage_with_loss_floor(-300.0, 100.0), -200.0)
-        self.assertEqual(_margin_percentage_with_loss_floor(-12.0, 100.0), -12.0)
-        self.assertEqual(_parse_percentage("-123018,6%", "% MGD"), -200.0)
+    def test_importacion_no_recorta_perdidas_y_preserva_la_definicion_de_mgd(self):
+        self.assertEqual(_margin_percentage(-12.0, 0.0), 0.0)
+        self.assertEqual(_margin_percentage(-300.0, 100.0), -300.0)
+        self.assertEqual(_margin_percentage(-12.0, 100.0), -12.0)
+        self.assertEqual(_margin_percentage(-12.0, -100.0, absolute_sales=True), -12.0)
+        self.assertEqual(_parse_percentage("-123018,6%", "% MGD"), -123018.6)
 
     def test_xlsx_normal_no_se_rechaza_por_su_contenido_descomprimido(self):
         output = io.BytesIO()

@@ -6,3 +6,11 @@ __pycache__/
 frontend/node_modules/
 frontend/dist/
 *.db
+
+# Informes privados, exportaciones de soporte y capturas de diagnóstico de Five Minutes.
+*.pbix
+Información del DWH.xlsx
+Información del DWH.csv
+data.csv
+codex-clipboard-*.png
+*.har

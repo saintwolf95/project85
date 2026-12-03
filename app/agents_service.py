@@ -14,6 +14,7 @@ from .agent_correlation import build_episode_bundle, refresh_agent_episodes
 from .llm_gateway import create_completion, get_openai_client, reference_data
 from .agent_execution import ExecutionProgress
 from .llm_usage import record_llm_usage
+from .safe_diagnostics import registrar_error
 from .models import AgentDecision, AgentEpisode, AgentInsights, AgentSettings, EmpresaConfiguracion, EmpresaEstadisticas
 
 
@@ -67,7 +68,7 @@ def _create_reasoning_completion(client, messages: list[dict], model: str, reaso
         fallback = _configured_model(fallback_variable, fallback_default)
         if model == fallback or not _is_model_availability_error(error):
             raise
-        logger.warning("El modelo %s no está disponible; se usa %s: %s", model, fallback, error)
+        registrar_error(logger, "agentes.proveedor.fallback", error, nivel=logging.WARNING)
         return create_completion(client, model=fallback, messages=messages, temperature=fallback_temperature), fallback
 
 
@@ -129,7 +130,7 @@ def _narrate(db: Session, empresa_id: int, agent: str, system_prompt: str, run_i
         record_llm_usage(db.get_bind(), response, empresa_id=empresa_id, feature="agent_report", model=effective_model, run_id=run_id, agent_name=agent)
         return response.choices[0].message.content
     except Exception as error:
-        logger.error("Error narrando señales de %s: %s", agent, error)
+        registrar_error(logger, "agentes.senales.narracion", error)
         return f"Error al generar informe de {agent}."
 
 
@@ -160,7 +161,7 @@ def run_ceo_from_signals(db: Session, empresa_id: int, run_id: str | None = None
         record_llm_usage(db.get_bind(), response, empresa_id=empresa_id, feature="ceo_report", model=effective_model, run_id=run_id, agent_name="ceo")
         return response.choices[0].message.content
     except Exception as error:
-        logger.error("Error narrando episodios CEO: %s", error)
+        registrar_error(logger, "agentes.ceo.narracion", error)
         return "Error al generar informe del CEO."
 
 
@@ -189,17 +190,17 @@ def persist_ceo_decisions(db: Session, empresa_id: int, report: str) -> str:
             continue
         episode_id = item.get("episodio_id")
         if episode_id not in valid_episode_ids:
-            logger.warning("Decisión CEO sin episodio válido: %s", episode_id)
+            logger.warning("Decisión CEO sin episodio válido")
             continue
         try:
             horizon = date.fromisoformat(str(item.get("horizonte_fecha")))
         except (TypeError, ValueError):
-            logger.warning("Decisión CEO sin horizonte válido para episodio %s", episode_id)
+            logger.warning("Decisión CEO sin horizonte válido")
             continue
         title = str(item.get("titulo") or "").strip()
         metric = str(item.get("metrica_objetivo") or "").strip()
         if not title or not metric:
-            logger.warning("Decisión CEO incompleta para episodio %s", episode_id)
+            logger.warning("Decisión CEO incompleta")
             continue
         existing = db.query(AgentDecision.id).filter(
             AgentDecision.empresa_id == empresa_id,
@@ -238,8 +239,8 @@ def execute_agents_workflow(db: Session, empresa_id: int, run_fase1: bool, run_f
         try:
             code = "model_error" if "openai" in error.__class__.__module__.lower() else "workflow_error"
             progress.publish("No se pudo completar el análisis. Revisa la configuración y vuelve a intentarlo.", status="error", error_code=code)
-        except Exception:
-            logger.exception("No se pudo registrar el fallo de ejecución")
+        except Exception as fallo:
+            registrar_error(logger, "agentes.progreso.error", fallo)
         raise
 
 
@@ -313,5 +314,5 @@ def process_agent_chat(db: Session, empresa_id: int, agent_name: str, history: l
         record_llm_usage(db.get_bind(), response, empresa_id=empresa_id, feature="agent_chat", model=effective_model, agent_name=normalized_agent)
         return response.choices[0].message.content
     except Exception as error:
-        logger.error("Error en chat de agente %s: %s", normalized_agent, error)
+        registrar_error(logger, "agentes.chat.proveedor", error)
         return "No se pudo generar la respuesta del agente."

@@ -49,6 +49,13 @@ class MarginServiceTests(unittest.TestCase):
         self.db.commit()
         result = margin_detail(self.db, 1, "sku", "mg", "custom", 1, 50, "entidad", "asc", start=date(2026, 9, 2), end=date(2026, 9, 2))
         self.assertIsNone(result["filas"][0]["mg_pct"])
+        self.assertIsNone(result["filas"][0]["mgd_pct"])
+        self.assertIsNone(result["filas"][0]["diferencia_mg_mgd_pp"])
+        resumen = overview(self.db, 1, "custom", date(2026, 9, 2), date(2026, 9, 2))
+        self.assertIsNone(resumen["actual"]["mg_pct"])
+        self.assertIsNone(resumen["actual"]["mgd_pct"])
+        self.assertIsNone(resumen["actual"]["diferencia_pp"])
+        self.assertIsNone(resumen["serie_diaria"][0]["mg_pct"])
 
     def test_fiscal_year_to_date_starts_on_may_first(self):
         current_start, current_end, previous_start, previous_end = resolve_period(self.db, 1, "fytd")

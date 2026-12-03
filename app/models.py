@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Boolean, ForeignKey, Date, DateTime, Text, UniqueConstraint, JSON, func
+from sqlalchemy import Column, Integer, String, Float, Boolean, ForeignKey, Date, DateTime, Text, UniqueConstraint, Index, JSON, func
 from sqlalchemy.orm import declarative_base, relationship
 from datetime import datetime
 
@@ -157,8 +157,10 @@ class VentaHistorica(Base):
 
 class CopilotChat(Base):
     __tablename__ = "copilot_chats"
+    __table_args__ = (Index("ix_copilot_chats_empresa_usuario", "empresa_id", "usuario_id"),)
     id = Column(Integer, primary_key=True, index=True)
     usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
+    empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=False)
     titulo = Column(String, nullable=False, default="Nuevo Chat")
     # Contrato estructurado del último análisis válido. Evita reconstruir una
     # comparativa desde el texto narrativo del modelo en los turnos siguientes.
@@ -189,6 +191,61 @@ class CopilotTurn(Base):
     opciones = Column(Text, nullable=False)
     pregunta = relationship("CopilotMessage", foreign_keys=[pregunta_id])
     respuesta = relationship("CopilotMessage", foreign_keys=[respuesta_id])
+
+class CopilotTurnMetrics(Base):
+    __tablename__ = "copilot_turn_metrics"
+    __table_args__ = (Index("ix_copilot_metricas_empresa_fecha", "empresa_turno_id", "creado_en"),)
+    pregunta_id = Column(Integer, ForeignKey("copilot_messages.id", ondelete="CASCADE"), primary_key=True)
+    respuesta_id = Column(Integer, ForeignKey("copilot_messages.id", ondelete="CASCADE"), unique=True)
+    ruta = Column(String(16), nullable=False)
+    modelo_efectivo = Column(String(100))
+    esfuerzo = Column(String(16))
+    tokens_entrada = Column(Integer)
+    tokens_cacheados = Column(Integer)
+    tokens_salida = Column(Integer)
+    servicio_narracion = Column(String(16))
+    coste_narracion_usd = Column(Float)
+    decision_router = Column(Text)
+    origen_turno = Column(String(16))
+    empresa_turno_id = Column(Integer, ForeignKey("empresas.id"), nullable=False)
+    primera_tarjeta_ms = Column(Integer)
+    total_ms = Column(Integer, nullable=False)
+    reformulo_60s = Column(Boolean, nullable=False, default=False)
+    valoracion = Column(String(4))
+    motivo = Column(String(32))
+    creado_en = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+
+class CopilotPreferencia(Base):
+    __tablename__ = "copilot_preferencias"
+    usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True)
+    empresa_id = Column(Integer, ForeignKey("empresas.id", ondelete="CASCADE"), primary_key=True)
+    briefing_activo = Column(Boolean, nullable=False, default=True)
+    ultima_visita = Column(DateTime)
+
+
+class CopilotVistaFijada(Base):
+    __tablename__ = "copilot_vistas_fijadas"
+    __table_args__ = (
+        UniqueConstraint("empresa_id", "usuario_id", "origen_id", name="uq_copilot_vista_origen"),
+        Index("ix_copilot_vistas_empresa_usuario", "empresa_id", "usuario_id"),
+    )
+    id = Column(Integer, primary_key=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="CASCADE"), nullable=False, index=True)
+    empresa_id = Column(Integer, ForeignKey("empresas.id", ondelete="CASCADE"), nullable=False)
+    # Referencia de refresco sin FK: una vista sobrevive a la caducidad del chat.
+    origen_id = Column(Integer, nullable=False)
+    contrato = Column(Text, nullable=False)
+    creado_en = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class CopilotPreguntaNoReconocida(Base):
+    __tablename__ = "copilot_preguntas_no_reconocidas"
+    pregunta_id = Column(Integer, ForeignKey("copilot_messages.id", ondelete="CASCADE"), primary_key=True)
+    texto_cifrado = Column(Text, nullable=False)
+    usuario_hash = Column(String(64), nullable=False)
+    creado_en = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+
 
 class ProductoMetricas(Base):
     __tablename__ = "producto_metricas"

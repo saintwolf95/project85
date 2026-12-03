@@ -4,6 +4,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from .models import LlmUsageEvent
+from .safe_diagnostics import registrar_error
 
 logger = logging.getLogger(__name__)
 
@@ -25,5 +26,5 @@ def record_llm_usage(bind, response, *, empresa_id: int, feature: str, model: st
                 input_tokens=input_tokens, output_tokens=output_tokens, total_tokens=total_tokens,
             ))
             session.commit()
-    except Exception:
-        logger.exception("No se pudo registrar telemetría de consumo LLM")
+    except Exception as error:
+        registrar_error(logger, "llm.telemetria", error)

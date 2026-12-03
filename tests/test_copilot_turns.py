@@ -55,7 +55,7 @@ class CopilotTurnTests(unittest.TestCase):
         self.client = self.enterContext(TestClient(app))
         self.question = {"request_id": str(uuid4()), "history": [{"role": "user", "content": "Ventas del mes"}], "model_preference": "sol", "libreria_doc_ids": []}
 
-    def test_historial_administrativo_etiqueta_a_gerencia_y_es_solo_lectura(self):
+    def test_historial_exige_propietario_y_empresa_incluso_a_administradores(self):
         recent = datetime.utcnow()
         report = encode_report_artifact({
             "type": "informe_ejecutivo", "vista": {"version": 1, "bloques": []},
@@ -71,7 +71,8 @@ class CopilotTurnTests(unittest.TestCase):
             ])
             for chat_id, owner, when in ((10, 1, recent), (20, 2, recent), (30, 3, recent),
                                          (40, 4, recent), (50, 2, recent - timedelta(days=31))):
-                db.add(models.CopilotChat(id=chat_id, usuario_id=owner, titulo=f"Chat {chat_id}", actualizado_en=when))
+                db.add(models.CopilotChat(id=chat_id, usuario_id=owner, empresa_id=2 if owner == 3 else 1,
+                                          titulo=f"Chat {chat_id}", actualizado_en=when))
             db.add_all([
                 models.CopilotMessage(id=21, chat_id=20, rol="user", contenido="¿Cuánto vendimos?"),
                 models.CopilotMessage(id=22, chat_id=20, rol="assistant", contenido="Tu respuesta.\n\n" + report),
@@ -80,15 +81,9 @@ class CopilotTurnTests(unittest.TestCase):
             ])
             db.commit()
         chats = self.client.get("/copilot/chats").json()
-        self.assertEqual([chat["id"] for chat in chats], [20, 10])
-        self.assertEqual(chats[0]["nombre_usuario"], "Gerencia")
-        self.assertNotIn("nombre_usuario", chats[1])
-        history = self.client.get("/copilot/chats/20").json()
-        self.assertEqual([msg["content"] for msg in history], ["¿Cuánto vendimos?", "Tu respuesta."])
-        self.assertFalse(history[1]["resultado"]["actualizable"])
-        self.assertNotIn("pending_turn", history[0])
-        self.assertNotIn("request_id", history[0])
-        for chat in (30, 40, 50):
+        self.assertEqual([chat["id"] for chat in chats], [10])
+        self.assertNotIn("nombre_usuario", chats[0])
+        for chat in (20, 30, 40, 50):
             self.assertEqual(self.client.get(f"/copilot/chats/{chat}").status_code, 404)
         self.assertEqual(self.client.put("/copilot/chats/20", json={"titulo": "No permitido"}).status_code, 404)
         # La API conserva el borrado idempotente; un chat ajeno no se modifica.
@@ -273,7 +268,7 @@ class CopilotTurnTests(unittest.TestCase):
 
     def test_historial_y_descargas_anteriores_siguen_funcionando(self):
         with self.factory() as db:
-            chat = models.CopilotChat(usuario_id=1, titulo="Anterior")
+            chat = models.CopilotChat(usuario_id=1, empresa_id=1, titulo="Anterior")
             db.add(chat)
             db.flush()
             report = models.CopilotMessage(chat_id=chat.id, rol="assistant", contenido="Informe antiguo\n\n" + encode_report_artifact({

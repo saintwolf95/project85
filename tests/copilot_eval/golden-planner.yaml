@@ -1,0 +1,1011 @@
+{
+  "fecha_referencia": "2026-11-30",
+  "casos": [
+    {
+      "id": "PL01",
+      "grupo": "simples",
+      "turnos": [
+        {
+          "pregunta": "¿Qué cifra facturamos en noviembre de 2026?",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL02",
+      "grupo": "simples",
+      "turnos": [
+        {
+          "pregunta": "¿En qué cifra quedó lo facturado en octubre de 2026?",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-10-01",
+              "2026-10-31"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL03",
+      "grupo": "simples",
+      "turnos": [
+        {
+          "pregunta": "Pásame los euros facturados del día 10 al 16 de noviembre de 2026, ambos incluidos.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-10",
+              "2026-11-16"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL04",
+      "grupo": "simples",
+      "turnos": [
+        {
+          "pregunta": "¿Qué cifra neta en euros cargamos a compradores en noviembre de 2026?",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL05",
+      "grupo": "simples",
+      "turnos": [
+        {
+          "pregunta": "¿Qué número de piezas despachamos y facturamos en noviembre de 2026?",
+          "esperado": {
+            "medida": "ventas_unidades",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL06",
+      "grupo": "simples",
+      "turnos": [
+        {
+          "pregunta": "Pásame el conteo de piezas que colocamos en octubre de 2026.",
+          "esperado": {
+            "medida": "ventas_unidades",
+            "fechas": [
+              "2026-10-01",
+              "2026-10-31"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL07",
+      "grupo": "simples",
+      "turnos": [
+        {
+          "pregunta": "Dime la pasta que facturamos en noviembre del 26.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL08",
+      "grupo": "simples",
+      "turnos": [
+        {
+          "pregunta": "¿Qué euros fakturamos en nobiembre de 2026?",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL09",
+      "grupo": "simples",
+      "turnos": [
+        {
+          "pregunta": "¿Qué movimos en euros facturados en octubre del 26?",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-10-01",
+              "2026-10-31"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL10",
+      "grupo": "comparativas_y_fechas",
+      "turnos": [
+        {
+          "pregunta": "¿Cómo quedó lo que facturamos en noviembre 2026 frente al mismo noviembre de 2025?",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": [
+              "2025-11-01",
+              "2025-11-30"
+            ],
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL11",
+      "grupo": "comparativas_y_fechas",
+      "turnos": [
+        {
+          "pregunta": "Pon lado a lado los euros facturados de octubre y noviembre de 2026, con noviembre como principal.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": [
+              "2026-10-01",
+              "2026-10-31"
+            ],
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL12",
+      "grupo": "comparativas_y_fechas",
+      "turnos": [
+        {
+          "pregunta": "Compara los euros facturados desde mayo de 2026 hasta fin de noviembre con esas mismas fechas de 2025.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-05-01",
+              "2026-11-30"
+            ],
+            "comparable": [
+              "2025-05-01",
+              "2025-11-30"
+            ],
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL13",
+      "grupo": "comparativas_y_fechas",
+      "turnos": [
+        {
+          "pregunta": "Lo facturado, FY que arrancó en mayo de 2026 entero, frente al FY que arrancó en mayo de 2025 entero.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-05-01",
+              "2027-04-30"
+            ],
+            "comparable": [
+              "2025-05-01",
+              "2026-04-30"
+            ],
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL14",
+      "grupo": "comparativas_y_fechas",
+      "turnos": [
+        {
+          "pregunta": "Lo que cobramos en facturas de noviembre de 2026 contra noviembre del 25, sin mezclar fechas.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": [
+              "2025-11-01",
+              "2025-11-30"
+            ],
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL15",
+      "grupo": "comparativas_y_fechas",
+      "turnos": [
+        {
+          "pregunta": "¿Qué cifra facturamos desde que empezó el ejercicio de mayo de 2026 hasta hoy?",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-05-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL16",
+      "grupo": "comparativas_y_fechas",
+      "turnos": [
+        {
+          "pregunta": "Dame la cifra facturada durante los últimos 30 días incluido hoy.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL17",
+      "grupo": "comparativas_y_fechas",
+      "turnos": [
+        {
+          "pregunta": "¿Qué cifra se facturó en los últimos 16 días hasta el último día registrado, incluido?",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-15",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL18",
+      "grupo": "mensuales",
+      "turnos": [
+        {
+          "pregunta": "Dime por separado lo facturado en euros cada uno de los meses de mayo a noviembre de 2026.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-05-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "serie",
+            "agrupaciones": [
+              {
+                "dimension": "mes",
+                "limite": null,
+                "orden": null
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL19",
+      "grupo": "mensuales",
+      "turnos": [
+        {
+          "pregunta": "Mes a mes, piezas que colocamos entre mayo y noviembre de 2026.",
+          "esperado": {
+            "medida": "ventas_unidades",
+            "fechas": [
+              "2026-05-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "serie",
+            "agrupaciones": [
+              {
+                "dimension": "mes",
+                "limite": null,
+                "orden": null
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL20",
+      "grupo": "mensuales",
+      "turnos": [
+        {
+          "pregunta": "Para los meses de septiembre a noviembre de 2026, enfrentame lo facturado a cada mes homólogo de 2025.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-09-01",
+              "2026-11-30"
+            ],
+            "comparable": [
+              "2025-09-01",
+              "2025-11-30"
+            ],
+            "tipo": "serie",
+            "agrupaciones": [
+              {
+                "dimension": "mes",
+                "limite": null,
+                "orden": null
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL21",
+      "grupo": "rankings_y_desgloses",
+      "turnos": [
+        {
+          "pregunta": "Top 3 fabricantes con más euros facturados en noviembre de 2026.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "ranking",
+            "agrupaciones": [
+              {
+                "dimension": "marca",
+                "limite": 3,
+                "orden": "desc"
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL22",
+      "grupo": "rankings_y_desgloses",
+      "turnos": [
+        {
+          "pregunta": "Rankin de las 3 subcategorías operativas con menos euros facturados en noviembre de 2026.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "ranking",
+            "agrupaciones": [
+              {
+                "dimension": "seccion",
+                "limite": 3,
+                "orden": "asc"
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL23",
+      "grupo": "rankings_y_desgloses",
+      "turnos": [
+        {
+          "pregunta": "Top 4 referencias mejor situadas en piezas que colocamos en noviembre de 2026.",
+          "esperado": {
+            "medida": "ventas_unidades",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "ranking",
+            "agrupaciones": [
+              {
+                "dimension": "sku",
+                "limite": 4,
+                "orden": "desc"
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL24",
+      "grupo": "rankings_y_desgloses",
+      "turnos": [
+        {
+          "pregunta": "Ranking de los 2 fabricantes que menos facturaron en euros en octubre de 2026.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-10-01",
+              "2026-10-31"
+            ],
+            "comparable": null,
+            "tipo": "ranking",
+            "agrupaciones": [
+              {
+                "dimension": "marca",
+                "limite": 2,
+                "orden": "asc"
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL25",
+      "grupo": "rankings_y_desgloses",
+      "turnos": [
+        {
+          "pregunta": "Top 4 cuentas compradoras que más facturamos en noviembre del 26.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "ranking",
+            "agrupaciones": [
+              {
+                "dimension": "cliente",
+                "limite": 4,
+                "orden": "desc"
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL26",
+      "grupo": "rankings_y_desgloses",
+      "turnos": [
+        {
+          "pregunta": "Ranking de los 3 responsables asignados a cada cuenta con más euros facturados en noviembre de 2026.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "ranking",
+            "agrupaciones": [
+              {
+                "dimension": "comercial_cliente",
+                "limite": 3,
+                "orden": "desc"
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL27",
+      "grupo": "rankings_y_desgloses",
+      "turnos": [
+        {
+          "pregunta": "Top 4 artículos que menos piezas colocaron en noviembre de 2026.",
+          "esperado": {
+            "medida": "ventas_unidades",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "ranking",
+            "agrupaciones": [
+              {
+                "dimension": "sku",
+                "limite": 4,
+                "orden": "asc"
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL28",
+      "grupo": "rankings_y_desgloses",
+      "turnos": [
+        {
+          "pregunta": "Dos cortes independientes de lo facturado en noviembre de 2026: uno de fabricantes, otro de subcategorías operativas.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "desglose",
+            "agrupaciones": [
+              {
+                "dimension": "marca",
+                "limite": null,
+                "orden": null
+              },
+              {
+                "dimension": "seccion",
+                "limite": null,
+                "orden": null
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL29",
+      "grupo": "rankings_y_desgloses",
+      "turnos": [
+        {
+          "pregunta": "Lo facturado de noviembre de 2026, en un corte de categorías de producto y otro de fabricantes, no cruzados.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "desglose",
+            "agrupaciones": [
+              {
+                "dimension": "familia",
+                "limite": null,
+                "orden": null
+              },
+              {
+                "dimension": "marca",
+                "limite": null,
+                "orden": null
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL30",
+      "grupo": "rankings_y_desgloses",
+      "turnos": [
+        {
+          "pregunta": "Piezas que colocamos en noviembre de 2026: un corte de fabricantes y otro de PM, por separado.",
+          "esperado": {
+            "medida": "ventas_unidades",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "desglose",
+            "agrupaciones": [
+              {
+                "dimension": "marca",
+                "limite": null,
+                "orden": null
+              },
+              {
+                "dimension": "product_manager",
+                "limite": null,
+                "orden": null
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL31",
+      "grupo": "rankings_y_desgloses",
+      "turnos": [
+        {
+          "pregunta": "Pon los euros facturados en noviembre de 2026 separando la categoría de producto y, en otra tabla, los artículos.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "desglose",
+            "agrupaciones": [
+              {
+                "dimension": "familia",
+                "limite": null,
+                "orden": null
+              },
+              {
+                "dimension": "sku",
+                "limite": null,
+                "orden": null
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL32",
+      "grupo": "filtros",
+      "turnos": [
+        {
+          "pregunta": "¿Qué se facturó de Atlas en noviembre de 2026? Atlas es el fabricante.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {
+              "marca": "Atlas"
+            },
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL33",
+      "grupo": "filtros",
+      "turnos": [
+        {
+          "pregunta": "Pásame lo facturado en noviembre de 2026 del catálogo Portátiles, solo esa categoría de producto.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {
+              "familia": "Portátiles"
+            },
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL34",
+      "grupo": "filtros",
+      "turnos": [
+        {
+          "pregunta": "¿Qué piezas se colocaron de S1 en noviembre de 2026? S1 es el código de la referencia.",
+          "esperado": {
+            "medida": "ventas_unidades",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {
+              "sku": "S1"
+            },
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL35",
+      "grupo": "filtros",
+      "turnos": [
+        {
+          "pregunta": "¿Qué euros facturamos a la cuenta C1 en noviembre de 2026?",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {
+              "cliente": "C1"
+            },
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL36",
+      "grupo": "impactos",
+      "turnos": [
+        {
+          "pregunta": "Atribuye la diferencia de euros facturados entre noviembre de 2026 y noviembre de 2025 a precio, cantidad y composición, con cortes de categorías de producto.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": [
+              "2025-11-01",
+              "2025-11-30"
+            ],
+            "tipo": "puente",
+            "agrupaciones": [
+              {
+                "dimension": "familia",
+                "limite": null,
+                "orden": null
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL37",
+      "grupo": "impactos",
+      "turnos": [
+        {
+          "pregunta": "Separa en efecto de precio, piezas y composición lo que cambió en euros facturados de noviembre de 2025 a noviembre de 2026, con cortes de fabricantes.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": [
+              "2025-11-01",
+              "2025-11-30"
+            ],
+            "tipo": "puente",
+            "agrupaciones": [
+              {
+                "dimension": "marca",
+                "limite": null,
+                "orden": null
+              }
+            ],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL38",
+      "grupo": "impactos",
+      "turnos": [
+        {
+          "pregunta": "Top 3 caídas de cuentas compradoras según el cambio en euros facturados de noviembre de 2025 a noviembre de 2026.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": [
+              "2025-11-01",
+              "2025-11-30"
+            ],
+            "tipo": "subidas_caidas",
+            "agrupaciones": [
+              {
+                "dimension": "cliente",
+                "limite": 3,
+                "orden": null
+              }
+            ],
+            "filtros": {},
+            "direccion": "caidas"
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL39",
+      "grupo": "impactos",
+      "turnos": [
+        {
+          "pregunta": "Top 2 subidas de subcategorías operativas según el cambio en euros facturados de noviembre de 2025 a noviembre de 2026.",
+          "esperado": {
+            "medida": "ventas_eur",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": [
+              "2025-11-01",
+              "2025-11-30"
+            ],
+            "tipo": "subidas_caidas",
+            "agrupaciones": [
+              {
+                "dimension": "seccion",
+                "limite": 2,
+                "orden": null
+              }
+            ],
+            "filtros": {},
+            "direccion": "subidas"
+          }
+        }
+      ]
+    },
+    {
+      "id": "PL40",
+      "grupo": "impactos",
+      "turnos": [
+        {
+          "pregunta": "¿Qué porcentaje de cada euro facturado quedó tras descontar el coste directo en noviembre de 2026?",
+          "esperado": {
+            "medida": "margen_pct",
+            "fechas": [
+              "2026-11-01",
+              "2026-11-30"
+            ],
+            "comparable": null,
+            "tipo": "kpi",
+            "agrupaciones": [],
+            "filtros": {},
+            "direccion": null
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -6,6 +6,7 @@ from threading import RLock
 
 from cachetools import TTLCache, cached
 from sqlalchemy import text
+from .sql_scope import join_cliente
 from sqlalchemy.orm import Session
 
 
@@ -120,8 +121,8 @@ def _sales_totals(db: Session, empresa_id: int, start: date, end: date, filters:
                COALESCE(SUM(v.margen_bruto_eur), 0) margen_eur,
                COALESCE(SUM(v.margen_destino_eur), 0) mgd_eur,
                COUNT(DISTINCT v.producto_id) skus_con_venta,
-               COUNT(DISTINCT v.cliente_id) clientes_con_venta
-        FROM ventas_historicas v JOIN productos p ON p.id = v.producto_id
+               COUNT(DISTINCT c.id) clientes_con_venta
+        FROM ventas_historicas v JOIN productos p ON p.id = v.producto_id {join_cliente("v", opcional=True)}
         WHERE p.empresa_id = :empresa_id AND v.fecha_venta BETWEEN :start AND :end {FILTER_SQL}
     """), {"empresa_id": empresa_id, "start": start, "end": end, **filters}).mappings().one()
     sales, margin, mgd = map(_number, (row["ventas_eur"], row["margen_eur"], row["mgd_eur"]))
@@ -180,7 +181,7 @@ def _breakdown(db: Session, empresa_id: int, starts: tuple[date, date], ends: tu
           COALESCE(SUM(CASE WHEN v.fecha_venta BETWEEN :cs AND :ce THEN v.margen_destino_eur ELSE 0 END), 0) mgd_eur,
           COUNT(DISTINCT CASE WHEN v.fecha_venta BETWEEN :cs AND :ce THEN v.producto_id END) skus
         FROM ventas_historicas v JOIN productos p ON p.id = v.producto_id
-        LEFT JOIN clientes c ON c.id = v.cliente_id
+        {join_cliente("v", opcional=True)}
         WHERE p.empresa_id = :empresa_id
           AND ((v.fecha_venta BETWEEN :ps AND :pe) OR (v.fecha_venta BETWEEN :cs AND :ce)) {FILTER_SQL}
         GROUP BY {identifier_expression}, {display_expression}

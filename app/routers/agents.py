@@ -13,6 +13,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 import logging
 from ..database import get_db
+from ..safe_diagnostics import registrar_error
 from ..models import AgentDecision, AgentDecisionStep, AgentEpisode, AgentSettings, AgentInsights, AgentNotificationLog, AgentNotificationRecipient, AgentSignal, AgentSignalFeedback, AgentSignalLink, Empresa, EmpresaReglaNegocio, Producto, Usuario, UsuarioOnboarding, UsuarioOnboardingEvento
 from ..api.deps import get_current_user, get_current_active_admin
 from ..api.access import requiere_seccion
@@ -295,7 +296,7 @@ def run_agents(request: Request, current_user: Usuario = Depends(get_current_act
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         db.rollback()
-        logger.error(f"Error ejecutando agentes: {e}", exc_info=True)
+        registrar_error(logger, "agentes.ejecucion", e)
         raise HTTPException(status_code=500, detail="Error interno ejecutando agentes.")
 
 @router.get("/agents/execution")
@@ -680,7 +681,7 @@ def notify_product_manager(product_manager: str, current_user: Usuario = Depends
             if user: smtp.login(user, password)
             smtp.send_message(message)
     except Exception as error:
-        logger.exception("No se pudo enviar el aviso de PM")
+        registrar_error(logger, "agentes.aviso_pm", error)
         raise HTTPException(status_code=502, detail="No se pudo enviar el aviso por correo") from error
     db.add(AgentNotificationLog(empresa_id=current_user.empresa_id, product_manager=pm, destinatarios=json.dumps(recipients), enviada_por=current_user.id))
     db.commit()
@@ -739,8 +740,8 @@ def ensure_daily_report(request: Request, current_user: Usuario = Depends(get_cu
     except ExecutionBusy as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(e))
-    except Exception:
-        logger.exception("Error preparando el informe diario de agentes")
+    except Exception as error:
+        registrar_error(logger, "agentes.informe_diario", error)
         raise HTTPException(status_code=500, detail="No se pudo preparar el informe diario")
 
 @router.get("/agents/{agent_name}/studies")
@@ -751,8 +752,8 @@ def get_agent_studies(request: Request, agent_name: str, current_user: Usuario =
         raise HTTPException(status_code=404, detail="Centro de estudios no disponible")
     try:
         return ensure_agent_study_snapshot(db, current_user.empresa_id, normalized)
-    except Exception:
-        logger.exception("Error preparando estudios de %s", normalized)
+    except Exception as error:
+        registrar_error(logger, "agentes.estudios", error)
         raise HTTPException(status_code=500, detail="No se pudieron preparar los estudios analíticos")
 
 @router.post("/agents/{agent_name}/investigations")
@@ -770,8 +771,8 @@ def investigate_agent(request: Request, agent_name: str, payload: AgentInvestiga
         raise
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error))
-    except Exception:
-        logger.exception("Error en investigación contractual de %s", normalized)
+    except Exception as error:
+        registrar_error(logger, "agentes.investigacion", error)
         raise HTTPException(status_code=500, detail="No se pudo completar la investigación")
 
 from typing import List

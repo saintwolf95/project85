@@ -1,13 +1,14 @@
 {
   "name": "frontend",
   "private": true,
-  "version": "2.0.20",
+  "version": "2.0.25",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test:powerbi": "node --test tests/powerbi-resumen.test.mjs",
+    "test:copilot": "node --test tests/copilot-acciones.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

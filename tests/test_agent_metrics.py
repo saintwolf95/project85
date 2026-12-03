@@ -27,7 +27,8 @@ class AgentMetricsTests(unittest.TestCase):
             """))
             connection.execute(text("""
                 CREATE TABLE clientes (
-                    id INTEGER PRIMARY KEY, cliente_pk TEXT, nombre TEXT, tipo_cliente TEXT
+                    id INTEGER PRIMARY KEY, empresa_id INTEGER NOT NULL,
+                    cliente_pk TEXT, nombre TEXT, tipo_cliente TEXT
                 )
             """))
             connection.execute(text("""
@@ -47,10 +48,10 @@ class AgentMetricsTests(unittest.TestCase):
                     (3, 8, 'OTR-1', 'Otro', 'Otra', 999)
             """))
             connection.execute(text("""
-                INSERT INTO clientes (id, cliente_pk, nombre, tipo_cliente) VALUES
-                    (10, 'C-10', 'Cliente 10', 'Retail'),
-                    (11, 'C-11', 'Cliente 11', 'Distribuidor'),
-                    (99, 'C-99', 'Otra empresa', 'Retail')
+                INSERT INTO clientes (id, empresa_id, cliente_pk, nombre, tipo_cliente) VALUES
+                    (10, 7, 'C-10', 'Cliente 10', 'Retail'),
+                    (11, 7, 'C-11', 'Cliente 11', 'Distribuidor'),
+                    (99, 8, 'C-99', 'Otra empresa', 'Retail')
             """))
             connection.execute(text("""
                 INSERT INTO inventario_snapshot (producto_id, stock_disponible) VALUES

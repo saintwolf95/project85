@@ -479,6 +479,9 @@ export interface CopilotChat {
 }
 
 export interface CopilotMessage {
+  ejecucion?: CopilotExecution;
+  aclaracion?: CopilotClarification;
+  opinion?: CopilotOpinion;
   id: number;
   role: 'user' | 'assistant';
   content: string;
@@ -488,7 +491,164 @@ export interface CopilotMessage {
   resultado?: CopilotResultView;
 }
 
+export type CopilotOpinion = {
+  valor: 'bien' | 'mal' | null;
+  motivo: 'util' | 'no_respondio' | 'cifra' | 'periodo' | 'otro' | null;
+};
+
+export async function guardarOpinionCopilot(id: string, opinion: CopilotOpinion) {
+  await api.put(`/copilot/chat/message/${id}/opinion`, opinion);
+}
+
+export async function registrarPrimeraTarjeta(id: string, milisegundos: number) {
+  await api.put(`/copilot/chat/message/${id}/primera-tarjeta`, { milisegundos });
+}
+
+export async function registrarContratoErroneo(id: string) {
+  await api.put(`/copilot/chat/message/${id}/contrato-erroneo`);
+}
+
+export type CopilotStreamEvent =
+  | { tipo: 'interpretation' | 'narrative_delta'; texto: string }
+  | ({ tipo: 'clarification' } & CopilotClarification)
+  | { tipo: 'intent_diff'; mantenidos: string[]; cambiados: string[] }
+  | { tipo: 'block_started' | 'block_done' | 'block_failed'; id: number; nombre: string }
+  | { tipo: 'cards'; firma: string; tarjetas?: CopilotResultView['tarjetas']; fiscales?: CopilotResultView['kpis_fiscales']; periodo_anterior?: CopilotResultView['periodo_anterior'] }
+  | { tipo: 'table'; firma: string; bloque: CopilotResultBlock }
+  | { tipo: 'chart'; firma: string; grafico: unknown }
+  | { tipo: 'evidence_check'; estado: 'iniciado' | 'verificado' | 'sustituido'; texto?: string };
+
+export type CopilotClarification = {
+  texto: string;
+  opciones: { etiqueta: string; pregunta: string; indice?: number }[];
+};
+
+export type CopilotProfile = 'auto' | 'luna' | 'terra' | 'sol';
+export type CopilotExecution = {
+  perfil: Exclude<CopilotProfile, 'auto'>;
+  interpretacion?: string;
+  pregunta_id?: number;
+  resumen_determinista?: boolean;
+  reintentos: ('terra' | 'sol')[];
+  motivo?: 'evidencia' | 'alcance' | null;
+};
+
+class ErrorTurnoCopilot extends Error {
+  readonly status: number;
+  readonly pendiente: boolean;
+  constructor(status: number, detail: string, pendiente = false) { super(detail); this.status = status; this.pendiente = pendiente; }
+}
+
+async function leerFlujoCopilot<T>(payload: object, notificar: (evento: CopilotStreamEvent) => void): Promise<T> {
+  const { data: { session } } = await supabase.auth.getSession();
+  const controlador = new AbortController();
+  let reloj = setTimeout(() => controlador.abort(), 30_000);
+  let lector: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    const respuesta = await fetch(api.getUri({ url: '/copilot/chat/stream' }), {
+      method: 'POST', headers: {
+        Accept: 'text/event-stream', 'Content-Type': 'application/json',
+        ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+      }, body: JSON.stringify(payload), signal: controlador.signal,
+    });
+    if (!respuesta.ok || !respuesta.body || !respuesta.headers.get('content-type')?.includes('text/event-stream')) {
+      throw new Error('Canal incremental no disponible');
+    }
+    lector = respuesta.body.getReader();
+    const decoder = new TextDecoder();
+    let pendiente = '';
+    while (true) {
+      const { done, value } = await lector.read();
+      if (done) break;
+      clearTimeout(reloj);
+      reloj = setTimeout(() => controlador.abort(), 30_000);
+      pendiente = (pendiente + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
+      let limite = pendiente.indexOf('\n\n');
+      while (limite >= 0) {
+        const marco = pendiente.slice(0, limite).split('\n');
+        pendiente = pendiente.slice(limite + 2);
+        const nombre = marco.find(linea => linea.startsWith('event:'))?.slice(6).trim();
+        const cuerpo = marco.filter(linea => linea.startsWith('data:')).map(linea => linea.slice(5).trimStart()).join('\n');
+        if (nombre && cuerpo) {
+          const datos = JSON.parse(cuerpo);
+          if (nombre === 'done') {
+            if (!Number.isInteger(datos.message_id)) throw new Error('Falta el identificador de la respuesta');
+            return datos as T;
+          }
+          if (nombre === 'request_error') throw new ErrorTurnoCopilot(datos.status, datos.detail, datos.pendiente === true);
+          if (nombre === 'transport_unavailable') throw new Error('Canal incremental no disponible');
+          notificar({ ...datos, tipo: nombre } as CopilotStreamEvent);
+        }
+        limite = pendiente.indexOf('\n\n');
+      }
+      if (pendiente.length > 4_000_000) throw new Error('Evento incremental demasiado grande');
+    }
+    throw new Error('El canal se cerró antes de recibir la respuesta definitiva');
+  } finally {
+    clearTimeout(reloj);
+    if (lector) void lector.cancel().catch(() => undefined);
+    controlador.abort();
+  }
+}
+
+export async function enviarCopilot<T>(payload: { request_id: string } & Record<string, unknown>, notificar: (evento: CopilotStreamEvent) => void): Promise<T> {
+  try {
+    return await leerFlujoCopilot<T>(payload, notificar);
+  } catch (error) {
+    // Los errores de negocio no se vuelven a ejecutar. Si se perdió el canal
+    // sí se repite el POST original, siempre con el mismo request_id.
+    if (error instanceof ErrorTurnoCopilot && !error.pendiente) throw error;
+    try {
+      return (await api.post<T>('/copilot/chat', payload, { timeout: 150_000 })).data;
+    } catch (respuesta) {
+      if (!axios.isAxiosError(respuesta) || respuesta.response?.status !== 409 || !respuesta.response.headers['retry-after']) throw respuesta;
+      // Si el primer worker conserva el bloqueo, esperar sin lanzar más cálculos.
+      const hasta = Date.now() + 150_000;
+      while (Date.now() < hasta) {
+        await new Promise(resolve => setTimeout(resolve, 3_000));
+        const { data } = await api.get<T | null>(`/copilot/chat/turns/${payload.request_id}`, { timeout: 10_000 });
+        if (data) return data;
+      }
+      throw new Error('El turno sigue pendiente. Puedes reintentarlo sin duplicar la pregunta.', { cause: respuesta });
+    }
+  }
+}
+
 export type CopilotCell = string | number | boolean | null;
+export type CopilotAccion = { id: string | null; etiqueta: string; texto?: string; motivo?: string };
+export type CopilotFilaInteractiva = { nombre: string; grafico: string; opciones: CopilotAccion[] };
+export type CopilotInteraccion = {
+  fijable: boolean;
+  filas: Record<string, Record<string, CopilotFilaInteractiva>>;
+  filtros: { nombre: string; valor: string; accion: CopilotAccion }[];
+  sugerencias: CopilotAccion[];
+};
+export type CopilotTurnoVisual =
+  | { accion_message_id: number; accion_id: string }
+  | { vista_fijada_id: number }
+  | { senal_id: number };
+export type CopilotVistaFijada = { id: number; refresh_message_id: number; titulo: string; filtros: { nombre: string; valor: string }[] };
+export type CopilotBriefing = {
+  activo: boolean;
+  primera_visita: boolean;
+  senales: { id: number; titulo: string; impacto_eur: number; impacto_tipo: string; cita: string }[];
+};
+
+export async function listarCopilotVistas() {
+  return (await api.get<CopilotVistaFijada[]>('/copilot/vistas')).data;
+}
+export async function fijarCopilotVista(messageId: number) {
+  return (await api.post<CopilotVistaFijada>('/copilot/vistas', { message_id: messageId })).data;
+}
+export async function quitarCopilotVista(id: number) {
+  await api.delete(`/copilot/vistas/${id}`);
+}
+export async function abrirCopilotBriefing() {
+  return (await api.post<CopilotBriefing>('/copilot/briefing/visita')).data;
+}
+export async function cambiarCopilotBriefing(activo: boolean) {
+  await api.put('/copilot/briefing/preferencia', { activo });
+}
 export interface CopilotResultBlock {
   clave: string;
   titulo: string;
@@ -511,6 +671,7 @@ export interface CopilotResultView {
   bloques: CopilotResultBlock[];
   aviso: string | null;
   actualizable?: boolean;
+  interaccion?: CopilotInteraccion;
   indicadores?: unknown;
   tarjetas?: { clave: string; etiqueta: string; unidad: string; valor: number | null }[];
   grafico?: unknown;
@@ -529,8 +690,15 @@ export interface CopilotResultView {
 }
 
 export interface CopilotPendingTurn {
+  accion_message_id?: number;
+  accion_id?: string;
+  vista_fijada_id?: number;
+  senal_id?: number;
+  aclaracion_message_id?: number;
+  aclaracion_indice?: number;
   request_id: string;
-  model_preference: 'luna' | 'terra' | 'sol' | 'fast' | 'thinking' | 'ultra_thinking';
+  model_preference: CopilotProfile | 'fast' | 'thinking' | 'ultra_thinking';
+  perfil_reintento?: 'terra' | 'sol';
   libreria_doc_ids: number[];
   refresh_message_id?: number;
 }

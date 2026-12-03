@@ -11,6 +11,7 @@ from .agents_service import ensure_daily_agent_insight
 from .agent_studies import ensure_agent_study_snapshot
 from .database import SessionLocal
 from .models import Empresa
+from .safe_diagnostics import registrar_error
 
 
 logger = logging.getLogger(__name__)
@@ -35,9 +36,9 @@ def run_daily_reports_once() -> None:
                 ensure_daily_agent_insight(db, empresa_id)
                 for agent_name in ("maria", "lucia", "mattia"):
                     ensure_agent_study_snapshot(db, empresa_id, agent_name)
-    except Exception:
+    except Exception as error:
         db.rollback()
-        logger.exception("No se pudieron preparar los informes diarios")
+        registrar_error(logger, "agentes.programado", error)
     finally:
         db.close()
 

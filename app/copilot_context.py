@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo
 from cachetools import TTLCache
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from .sql_scope import join_cliente
+from .safe_diagnostics import registrar_error
 
 
 logger = logging.getLogger(__name__)
@@ -49,12 +51,12 @@ def construir_resumen_operativo(db: Session, empresa_id: int) -> str:
     fechas = _fechas_negocio()
     parametros = {"empresa_id": cache_key, **fechas}
     resumen_sql = text(
-        """
+        f"""
         WITH ventas AS (
             SELECT
                 COUNT(vh.id) AS registros_ventas,
                 COUNT(DISTINCT vh.producto_id) AS productos_con_ventas,
-                COUNT(DISTINCT vh.cliente_id) AS clientes_con_ventas,
+                COUNT(DISTINCT c.id) AS clientes_con_ventas,
                 MIN(vh.fecha_venta) AS primera_fecha_venta,
                 MAX(vh.fecha_venta) AS ultima_fecha_venta,
                 COALESCE(SUM(vh.ingreso_total), 0) AS ventas_cargadas,
@@ -71,6 +73,7 @@ def construir_resumen_operativo(db: Session, empresa_id: int) -> str:
                 COALESCE(SUM(CASE WHEN vh.fecha_venta BETWEEN :inicio_90d AND :hoy THEN vh.margen_destino_eur ELSE 0 END), 0) AS margen_destino_90d
             FROM ventas_historicas vh
             JOIN productos p ON p.id = vh.producto_id
+            {join_cliente("vh", opcional=True)}
             WHERE p.empresa_id = :empresa_id
         ), inventario AS (
             SELECT
@@ -178,8 +181,8 @@ def construir_resumen_operativo(db: Session, empresa_id: int) -> str:
         )
         RESUMENES_CACHE[cache_key] = resultado
         return resultado
-    except Exception:
-        logger.warning("No se pudo construir el resumen operativo del Copilot", exc_info=True)
+    except Exception as error:
+        registrar_error(logger, "copilot.contexto", error, nivel=logging.WARNING)
         return ""
 
 

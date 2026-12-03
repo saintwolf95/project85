@@ -5,20 +5,27 @@ import binascii
 import hashlib
 import hmac
 import json
+import math
 import time
 from dataclasses import replace
 from datetime import date
 from numbers import Number
 from typing import Any
 from sqlalchemy.orm import Session
+from .sql_scope import join_cliente
+from .copilot_query_registry import ConsultaRegistrada, consulta_interna
+from .safe_diagnostics import registrar_error
 from sqlalchemy import text
 from fastapi import HTTPException
 from .core.security import SUPABASE_JWT_SECRET
 from .llm_usage import record_llm_usage
-from .copilot_models import create_copilot_completion, get_copilot_model_profile
+from .copilot_telemetria import marcar_ruta, medicion
+from .copilot_models import create_copilot_completion, generacion_copilot, get_copilot_model_profile
+from .copilot_prompt import VERSION_DICCIONARIO, mensajes_estables
 from .llm_gateway import get_openai_client, reference_data
 from .analitica_ventas import etiqueta_ejercicios_fiscales, etiqueta_ventana_fiscal, etiquetas_comparacion_fiscal
-from .copilot_evidence import crear_vista_informe
+from .copilot_evidence import crear_vista_informe, tarjetas_visibles, METRICAS, DIMENSIONES
+from .copilot_stream import canal, emitir, ejecutar_etapa, narracion_parcial
 
 # Configuración de Logger de Auditoría
 logger = logging.getLogger(__name__)
@@ -126,7 +133,34 @@ def _visual_signature(kind: str, payload_b64: str) -> str:
 
 
 def _signed_visual_marker(kind: str, encoded: str) -> str:
+    if canal.get() and kind == "metrics":
+        indicadores = json.loads(base64.b64decode(encoded))
+        tarjetas = tarjetas_visibles({"indicadores": indicadores, "unidad": "eur"})
+        if tarjetas and any(t["valor"] is not None for t in tarjetas):
+            _emitir_visual("cards", {"tarjetas": tarjetas})
+    elif canal.get() and kind == "chart":
+        _emitir_visual("chart", {"grafico": json.loads(base64.b64decode(encoded))})
     return f"<!-- copilot_{kind}: {encoded} -->\n<!-- copilot_visual_signature: {_visual_signature(kind, encoded)} -->"
+
+
+def _emitir_visual(evento, vista):
+    if canal.get():
+        # La misma canonicalización que un artefacto: no sale SQL, contexto,
+        # identificador del proveedor ni ninguna firma reutilizable de exportación.
+        serializado = json.dumps(vista, sort_keys=True, ensure_ascii=False, default=str)
+        # El encoder de resultados públicos elimina NaN de las celdas; las series
+        # también se limpian antes de firmarlas para el transporte JSON estricto.
+        def limpiar(valor):
+            if isinstance(valor, float) and not math.isfinite(valor):
+                return None
+            if isinstance(valor, dict):
+                return {k: limpiar(v) for k, v in valor.items()}
+            if isinstance(valor, list):
+                return [limpiar(v) for v in valor]
+            return valor
+        payload = limpiar(json.loads(serializado))
+        encoded = base64.b64encode(json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False).encode()).decode()
+        emitir(evento, **payload, firma=_visual_signature("sse:" + evento, encoded))
 
 
 def extract_signed_visuals(content: str) -> dict[str, Any]:
@@ -161,7 +195,41 @@ def build_report_artifact_marker(dossier: dict[str, Any]) -> str:
         "medida": dossier.get("medida"),
         "vista": crear_vista_informe(dossier),
     }
+    if canal.get():
+        _publicar_vista(payload["vista"])
     return encode_report_artifact(payload)
+
+
+def _publicar_vista(vista):
+    if fiscales := vista.get("kpis_fiscales"):
+        _emitir_visual("cards", {"fiscales": fiscales, "periodo_anterior": vista.get("periodo_anterior")})
+    for bloque in vista.get("bloques", []):
+        _emitir_visual("table", {"bloque": bloque})
+
+
+def describir_interpretacion(intento):
+    from .copilot_evidence import FILTROS
+
+    if not intento:
+        return None
+    etiquetas = [", ".join(METRICAS.get(m, ("Análisis", ""))[0]
+                           for m in (intento.metricas_solicitadas or (intento.medida,)))]
+    if intento.fecha_inicio and intento.fecha_fin:
+        etiquetas.append(f"{intento.fecha_inicio:%d/%m/%Y}–{intento.fecha_fin:%d/%m/%Y}")
+    if intento.comparacion and intento.fecha_inicio_comparacion and intento.fecha_fin_comparacion:
+        etiquetas.append(f"frente a {intento.fecha_inicio_comparacion:%d/%m/%Y}–{intento.fecha_fin_comparacion:%d/%m/%Y}")
+    dimensiones = intento.dimensiones or ((intento.agrupacion,) if intento.agrupacion else ())
+    if dimensiones:
+        etiquetas.append("por " + ", ".join(DIMENSIONES.get(d, "detalle").lower() for d in dimensiones))
+    etiquetas.extend(f"{FILTROS[k]}: {v}" for k, v in intento.parametros.items() if k in FILTROS)
+    if intento.plan_respuesta == "puente":
+        etiquetas.append("efectos de precio, volumen y mix")
+    return " · ".join(etiquetas)
+
+
+def _interpretacion(intento):
+    if canal.get() and (texto := describir_interpretacion(intento)):
+        emitir("interpretation", texto=texto)
 
 
 def encode_report_artifact(payload: dict[str, Any]) -> str:
@@ -204,6 +272,56 @@ def guardar_resultado_simple(intento: Any, rows: list, *, block: str = "datos", 
         "resultados": {block: filas},
         "estados": {block: estado} if estado else {},
     })
+
+
+def presentar_kpi_planificado(intento, fila):
+    """Un KPI se presenta directamente desde el SQL validado, sin narrador remoto."""
+    metrica = {"ventas_eur": "Ventas", "ventas_unidades": "Unidades vendidas", "margen_eur": "Margen bruto",
+               "mgd_eur": "MGD", "margen_pct": "Margen bruto porcentual", "mgd_pct": "MGD porcentual"}[intento.medida]
+    unidad = "" if intento.medida == "ventas_unidades" else " %" if intento.medida.endswith("_pct") else " €"
+
+    def mostrar(valor):
+        if valor is None:
+            return "N/D"
+        return f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + unidad
+
+    actual = f"{intento.fecha_inicio:%d/%m/%Y}–{intento.fecha_fin:%d/%m/%Y}"
+    if not intento.comparacion:
+        return f"**{metrica} · {actual}:** {mostrar(fila.get(intento.medida))}.", fila
+
+    posterior = (intento.fecha_inicio, intento.fecha_fin)
+    anterior = (intento.fecha_inicio_comparacion, intento.fecha_fin_comparacion)
+    comparable = f"{anterior[0]:%d/%m/%Y}–{anterior[1]:%d/%m/%Y}"
+    fila = dict(fila)
+    for lado, registros in (("actual", "registros_actuales"), ("anterior", "registros_anteriores")):
+        if not fila.get(registros):
+            fila[f"periodo_{lado}"] = None
+
+    def margen_observado(lado, pedido):
+        minima, maxima = (fila.get(f"fecha_{extremo}_{lado}") for extremo in ("minima", "maxima"))
+        if minima and maxima:
+            return date.fromisoformat(str(minima)[:10]) - pedido[0], pedido[1] - date.fromisoformat(str(maxima)[:10])
+        return None
+
+    tramo_actual = margen_observado("actual", posterior)
+    equivalente = bool(tramo_actual and tramo_actual == margen_observado("anterior", anterior)
+                       and posterior[1] - posterior[0] == anterior[1] - anterior[0])
+    fila["comparacion_verificada"] = equivalente
+    texto = (f"**{metrica} · {actual}:** {mostrar(fila.get('periodo_actual'))}.\n\n"
+             f"**Período anterior · {comparable}:** {mostrar(fila.get('periodo_anterior'))}.")
+    if equivalente:
+        if intento.medida.endswith("_pct"):
+            texto += "\n\n**Diferencia:** " + mostrar(fila.get("variacion_pp")).replace(" %", " puntos porcentuales") + "."
+        else:
+            texto += "\n\n**Diferencia:** " + mostrar(fila.get("variacion_absoluta")) + "."
+        if (fila.get("periodo_anterior") or 0) <= 0:
+            fila["variacion_pct"] = None
+    else:
+        for campo in ("variacion_absoluta", "variacion_pct", "variacion_pp"):
+            if campo in fila:
+                fila[campo] = None
+        texto += "\n\nNo se muestra una variación: los extremos registrados no permiten verificar que los tramos sean comparables."
+    return texto, fila
 
 
 def build_followups_marker(intento: Any) -> str:
@@ -278,7 +396,7 @@ def extract_signed_sql_export(content: str) -> tuple[str, bool, dict[str, Any]] 
         return None
     sql_b64, signature, scope, params_b64 = match.groups()
     if scope is None:
-        # Legacy markers are revalidated as untrusted queries below.
+        # La firma acredita el origen histórico, nunca permite ejecutar el texto.
         valid = hmac.compare_digest(signature, hmac.new(
             SUPABASE_JWT_SECRET.encode("utf-8"), sql_b64.encode("utf-8"), hashlib.sha256
         ).hexdigest())
@@ -307,11 +425,12 @@ def copilot_chat_cutoff():
     return datetime.utcnow() - timedelta(days=30)
 
 
-def cleanup_old_chats(db: Session, usuario_id: int):
+def cleanup_old_chats(db: Session, usuario_id: int, empresa_id: int):
     from .models import CopilotChat
     try:
         chats = db.query(CopilotChat).filter(
             CopilotChat.usuario_id == usuario_id,
+            CopilotChat.empresa_id == empresa_id,
             CopilotChat.actualizado_en < copilot_chat_cutoff()
         ).order_by(CopilotChat.id).with_for_update(skip_locked=True).limit(100).all()
         # El borrado ORM activa la relación delete-orphan; un DELETE masivo
@@ -320,105 +439,8 @@ def cleanup_old_chats(db: Session, usuario_id: int):
             db.delete(chat)
         db.commit()
     except Exception as e:
-        logger.error(f"Error limpiando chats antiguos: {e}")
+        registrar_error(logger, "copilot.purga", e)
         db.rollback()
-SCHEMA_PROMPT = """
-Eres un experto en bases de datos y logística de supply chain.
-Tu trabajo es responder a la pregunta del usuario generando EXCLUSIVAMENTE una consulta SQL válida para PostgreSQL.
-No incluyas explicaciones, ni etiquetas de markdown. Devuelve únicamente el texto de la consulta SQL.
-
-El esquema de la base de datos es el siguiente:
-
-Tabla `productos` (alias recomendado: p):
-- id (INTEGER, Primary Key)
-- empresa_id (INTEGER) -- OBLIGATORIO filtrar siempre por este campo
-- sku (VARCHAR) -- código único del producto
-- nombre (VARCHAR) -- nombre descriptivo del artículo
-- costo_unitario (FLOAT) -- coste de compra al proveedor
-- precio_venta (FLOAT) -- precio de venta al cliente
-- lead_time_dias (INTEGER) -- días de plazo de entrega del proveedor
-- familia (VARCHAR) -- categoría de producto (ej: 'Portátiles', 'Procesadores')
-- marca (VARCHAR) -- marca del producto
-- familia_marca (VARCHAR) -- agrupación combinada procedente de Familia/Marca
-- product_manager (VARCHAR) -- responsable del producto
-- seccion (VARCHAR) -- sección o subcategoría
-
-Tabla `inventario_snapshot` (alias recomendado: inv):
-- producto_id (INTEGER, FK a productos.id)
-- stock_disponible (INTEGER) -- unidades físicas actuales en almacén
-
-Tabla `inventario_historico` (alias recomendado: ih):
-- producto_id (INTEGER, FK a productos.id)
-- fecha_inventario (DATE) -- fecha del snapshot diario
-- inventario_eur (FLOAT) -- valor de inventario reportado en euros para ese SKU y día
-- unidades_inventario (INTEGER) -- unidades disponibles en esa fecha
-
-Tabla `ventas_historicas` (alias recomendado: vh):
-- id (INTEGER, Primary Key)
-- producto_id (INTEGER, FK a productos.id)
-- cliente_id (INTEGER, FK a clientes.id)
-- fecha_venta (DATE) -- fecha de la venta (formato YYYY-MM-DD)
-- cantidad_vendida (INTEGER) -- unidades vendidas
-- precio_unitario (FLOAT) -- Ventas / Unidades Venta
-- ingreso_total (FLOAT) -- ingresos en euros de esa línea de venta
-- margen_bruto_eur (FLOAT) -- columna Margen: margen bruto en euros
-- margen_bruto_pct (FLOAT) -- columna % MG
-- margen_destino_eur (FLOAT) -- columna MGD: margen puesto en destino en euros
-- margen_destino_pct (FLOAT) -- columna % MGD
-- kd (VARCHAR) -- tipo o indicador de operación especial KD
-- comercial_factura (VARCHAR) -- comercial que realiza la venta
-
-Tabla `clientes` (alias recomendado: c):
-- id (INTEGER, Primary Key)
-- empresa_id (INTEGER) -- empresa propietaria del cliente
-- cliente_pk (VARCHAR) -- código interno estable del cliente
-- nombre (VARCHAR) -- Nombre Cliente
-- tipo_cliente (VARCHAR) -- clasificación comercial del cliente
-- comercial_cliente (VARCHAR) -- Nombre Comercial asignado en la ficha del cliente
-
-Tabla `registro_po` (alias recomendado: po):
-- id (INTEGER, Primary Key)
-- producto_id (INTEGER, FK a productos.id)
-- fecha_orden (DATE)
-- cantidad_sugerida_algoritmo (INTEGER)
-- cantidad_aprobada_usuario (INTEGER)
-- estado (VARCHAR) -- 'Pendiente', 'Aprobado', 'Rechazado'
-
-Tabla `producto_metricas` (alias recomendado: pm):
-- producto_id (INTEGER, FK a productos.id)
-- abc (VARCHAR) -- Copia sincronizada de ABC. El análisis comercial del Copilot calcula ABC dinámicamente con ventas reales para no depender de inventario.
-- xyz (VARCHAR) -- Clasificación XYZ por contribución acumulada del inventario actual en euros: 'X' (top 80%), 'Y' (siguiente 15%), 'Z' (restante 5%)
-- matriz_abc (VARCHAR) -- Cuadrante combinado: 'AX', 'AY', 'AZ', 'BX', 'BY', 'BZ', 'CX', 'CY', 'CZ'
-- dias_cobertura (INTEGER) -- días que durará el stock actual al ritmo de ventas actual
-- riesgo_rotura (BOOLEAN) -- TRUE si hay riesgo inminente de quedarse sin stock
-
-DEFINICIONES DE NEGOCIO OBLIGATORIAS:
-- "ventas" significa euros facturados: SUM(vh.ingreso_total). No uses cantidad_vendida salvo que el usuario pida unidades.
-- "ventas 90 días" = SUM(vh.ingreso_total) con fecha_venta entre CURRENT_DATE - INTERVAL '89 days' y CURRENT_DATE, contando 90 fechas naturales.
-- La fuente oficial de ventas es la carga `fivemin_ventas`. Sus dimensiones de análisis incluyen producto, familia, marca, sección, Product Manager, cliente, tipo de cliente, KD, comercial asignado y comercial de factura.
-- Para mostrar o buscar clientes, une `ventas_historicas vh` con `clientes c ON c.id = vh.cliente_id`. `ClientePK` es `c.cliente_pk` y `Nombre Cliente` es `c.nombre`.
-- "Nombre Comercial" o "comercial asignado" significa `c.comercial_cliente`; "Comercial Factura" significa `vh.comercial_factura`.
-- El año fiscal empieza el 1 de mayo. Para preguntas de "año fiscal" usa desde el 1 de mayo correspondiente hasta hoy, siempre en Europe/Madrid.
-- Si el resumen operativo indica una cobertura de datos, no inventes resultados fuera de esas fechas; explica con claridad la limitación.
-- "inventario" significa euros actuales: SUM(p.costo_unitario * inv.stock_disponible).
-- Para evoluciones, variaciones o inventario de una fecha pasada usa `inventario_historico`, no el snapshot actual. Su cobertura comienza el 06/08/2026; no infieras inventario antes de esa fecha.
-- "margen", "MG" o "beneficio" = SUM(vh.margen_bruto_eur); su porcentaje agregado es SUM(margen_bruto_eur) / SUM(ingreso_total) * 100.
-- "MGD" o "margen en destino" = SUM(vh.margen_destino_eur); su porcentaje agregado es SUM(margen_destino_eur) / ABS(SUM(ingreso_total)) * 100.
-- En operaciones con ventas de cero euros y pérdida, el porcentaje individual se limita a -200 % como señal de severidad; analiza siempre el importe en euros para cuantificar la pérdida real.
-- No recalcules MG o MGD desde el catálogo cuando existen estas columnas de ventas: son la fuente económica oficial.
-- Cuando se solicite una comparación, informa periodo actual, periodo anterior, variación absoluta y variación porcentual.
-- "oportunidad comercial" significa producto ABC A/B con stock disponible, margen positivo y ventas en los últimos 90 días; "acción prioritaria" ordena primero roturas de productos clave, después capital inmovilizado y después oportunidades.
-- "ABC" se basa en ventas EUR de los últimos 90 días y no requiere inventario; "XYZ" se basa en inventario EUR actual.
-- Para preguntas comerciales de clase A/B/C, prioriza la clasificación ABC calculada sobre ventas. Las clases X/Y/Z y los cuadrantes ABCXYZ usan `producto_metricas`.
-- `cv` y `ads` representan variabilidad y velocidad de demanda para cobertura, pero no determinan la letra XYZ.
-- Para totales y sumatorias, calcula en SQL con SUM y devuelve una sola fila agregada. No limites los totales a 50 productos.
-
-EJEMPLOS DE QUERIES ÚTILES:
--- Top productos por valor de inventario:
-SELECT p.nombre, (p.costo_unitario * inv.stock_disponible) as valor_inv, pm.matriz_abc FROM productos p JOIN inventario_snapshot inv ON p.id = inv.producto_id LEFT JOIN producto_metricas pm ON p.id = pm.producto_id WHERE p.empresa_id = 1 ORDER BY valor_inv DESC LIMIT 10;
--- Productos con riesgo de rotura clase A:
-SELECT p.nombre, pm.dias_cobertura, (SELECT SUM(cantidad_vendida) FROM ventas_historicas WHERE producto_id = p.id) as ventas_totales FROM productos p JOIN producto_metricas pm ON p.id = pm.producto_id WHERE p.empresa_id = 1 AND pm.abc = 'A' AND pm.riesgo_rotura = TRUE ORDER BY pm.dias_cobertura ASC;
-"""
 
 CONVERSATIONAL_KEYWORDS = [
     'hola', 'buenos días', 'buenas tardes', 'buenas noches', 'cómo estás', 'como estas',
@@ -450,46 +472,21 @@ Responde de forma amigable, concisa y en español. Menciona brevemente qué tipo
 Contexto de la empresa: {contexto or 'No disponible'}"""
     
     try:
-        response, model_name = create_copilot_completion(
-            client,
-            [{"role": "developer", "content": system}, {"role": "user", "content": message}],
-            model_preference,
-        )
+        historial = [{"role": "user", "content": message}]
+        if generacion_copilot() == "6":
+            mensajes = mensajes_estables(system.partition("\nContexto de la empresa:")[0], contexto, historial)
+            response, model_name = create_copilot_completion(
+                client, mensajes, model_preference, version_diccionario=VERSION_DICCIONARIO)
+        else:
+            response, model_name = create_copilot_completion(
+                client, [{"role": "developer", "content": system}, *historial], model_preference)
         if usage_context:
             record_llm_usage(response=response, feature="copilot_conversation", model=model_name, **usage_context)
         return PRESENTATION_MARKER_PATTERN.sub("", response.choices[0].message.content or "").strip()
-    except Exception:
+    except Exception as error:
+        registrar_error(logger, "copilot.conversacion.proveedor", error)
         return "¡Hola! Soy tu AI Copilot. Puedo analizar tu inventario, ventas, y métricas ABC/XYZ. ¿Qué necesitas saber?"
 
-def generate_sql(history: list, empresa_id: int, model_preference: str = "terra", contexto: str = "", usage_context: dict | None = None) -> str:
-    prompt = SCHEMA_PROMPT + f"\n\n¡REGLA DE SEGURIDAD CRÍTICA! TODAS tus consultas deben filtrar usando `p.empresa_id = {empresa_id}` (o un JOIN a productos si usas otras tablas) para evitar ver datos de otros clientes."
-    if contexto:
-        prompt += f"\n\nContexto y Reglas de Negocio de la Empresa:\n{contexto}"
-    
-    client = get_openai_client()
-    if not client:
-        return "SELECT 'Error: API Key de OpenAI no configurada' AS error"
-        
-    messages = [{"role": "developer", "content": prompt}]
-    messages.extend(history)
-    try:
-        response, model_name = create_copilot_completion(client, messages, model_preference)
-    except Exception as e:
-        logger.error("[AUDIT SQL] Error en API OpenAI (Generación SQL): %s", e, exc_info=True)
-        return "SELECT 'Error de comunicación con el motor de IA. Inténtalo de nuevo más tarde.' AS error"
-    
-    if usage_context:
-        record_llm_usage(response=response, feature="copilot_sql_generation", model=model_name, **usage_context)
-    sql_query = response.choices[0].message.content.strip()
-    
-    if sql_query.startswith("```sql"):
-        sql_query = sql_query[6:]
-    if sql_query.startswith("```"):
-        sql_query = sql_query[3:]
-    if sql_query.endswith("```"):
-        sql_query = sql_query[:-3]
-        
-    return sql_query.strip()
 
 ALLOWED_SQL_TABLES = {
     "clientes",
@@ -509,17 +506,14 @@ FORBIDDEN_SQL_KEYWORDS = re.compile(
 TABLE_REFERENCE_PATTERN = re.compile(r"\b(?:FROM|JOIN)\s+([a-zA-Z_][\w\.]*)", re.IGNORECASE)
 CTE_NAME_PATTERN = re.compile(r"(?:\bWITH\s+(?:RECURSIVE\s+)?|,\s*)([a-zA-Z_][\w]*)\s+AS\s*\(", re.IGNORECASE)
 SET_OPERATOR_PATTERN = re.compile(r"\b(UNION|INTERSECT|EXCEPT)\b", re.IGNORECASE)
-SUBQUERY_PATTERN = re.compile(r"\(\s*(?:SELECT|WITH)\b", re.IGNORECASE)
-PRODUCT_ALIAS_PATTERN = re.compile(
-    r"\b(?:FROM|JOIN)\s+(?:public\.)?productos\s+(?:AS\s+)?([a-zA-Z_][\w]*)\b",
-    re.IGNORECASE,
-)
 
 def _strip_sql_comments(sql_query: str) -> str:
     return re.sub(r"(--[^\n]*|/\*.*?\*/)", " ", sql_query, flags=re.DOTALL).strip()
 
-def validate_read_only_sql(sql_query: str, empresa_id: int, trusted_query: bool = False):
-    if not isinstance(sql_query, str) or not sql_query.strip():
+def validate_read_only_sql(sql_query: ConsultaRegistrada, empresa_id: int):
+    if type(sql_query) is not ConsultaRegistrada:
+        return None, None, "La consulta no procede del registro de plantillas."
+    if not sql_query.strip():
         return None, None, "La consulta SQL está vacía."
 
     normalized = _strip_sql_comments(sql_query)
@@ -534,23 +528,6 @@ def validate_read_only_sql(sql_query: str, empresa_id: int, trusted_query: bool 
     if SET_OPERATOR_PATTERN.search(normalized):
         return None, None, "Error de seguridad: no se permiten UNION, INTERSECT ni EXCEPT."
 
-    # Las consultas semanticas son plantillas internas revisadas. Las consultas
-    # generadas por el modelo quedan limitadas a un SELECT simple y sin ramas
-    # alternativas para impedir que un filtro de empresa se pueda sortear.
-    if not trusted_query:
-        if not re.match(r"^SELECT\b", normalized, flags=re.IGNORECASE):
-            return None, None, "Error de seguridad: las consultas generadas deben ser SELECT simples."
-        if re.search(r"\bOR\b", normalized, flags=re.IGNORECASE) or SUBQUERY_PATTERN.search(normalized):
-            return None, None, "Error de seguridad: la consulta contiene una rama no permitida."
-        aliases = [alias.lower() for alias in PRODUCT_ALIAS_PATTERN.findall(normalized)]
-        if aliases != ["p"]:
-            return None, None, "Error de seguridad: la consulta debe usar una unica relacion productos con alias p."
-        if not re.search(
-            r"\bWHERE\b[\s\S]*?\bp\.empresa_id\s*=\s*(?::empresa_id|\d+)\b",
-            normalized,
-            flags=re.IGNORECASE,
-        ):
-            return None, None, "Error de seguridad: el filtro de empresa debe estar dentro de WHERE."
 
     raw_references = [match.group(1).lower() for match in TABLE_REFERENCE_PATTERN.finditer(normalized)]
     invalid_schemas = {
@@ -568,27 +545,18 @@ def validate_read_only_sql(sql_query: str, empresa_id: int, trusted_query: bool 
     if invalid_tables:
         return None, None, "Error de seguridad: la consulta referencia tablas no permitidas."
 
-    tenant_filter = re.search(r"\b(?:p\.)?empresa_id\s*=\s*(?::empresa_id|\d+)\b", normalized, flags=re.IGNORECASE)
-    if not tenant_filter:
-        return None, None, "Error de seguridad: la consulta debe filtrar por empresa_id."
-    numeric_value = re.search(r"\d+", tenant_filter.group(0))
-    if numeric_value and int(numeric_value.group(0)) != empresa_id:
-        return None, None, "Error de seguridad: el filtro de empresa no coincide con el usuario."
-
-    safe_query = re.sub(r"\b((?:p\.)?empresa_id)\s*=\s*\d+\b", r"\1 = :empresa_id", normalized, flags=re.IGNORECASE)
-    params = {"empresa_id": empresa_id}
-    return safe_query, params, None
+    if not re.search(r"\bp\.empresa_id\s*=\s*:empresa_id\b", normalized, flags=re.IGNORECASE):
+        return None, None, "Error de seguridad: la plantilla debe usar la empresa autenticada."
+    return normalized, {"empresa_id": empresa_id}, None
 
 def execute_sql(
     db: Session,
-    sql_query: str,
+    sql_query: ConsultaRegistrada,
     empresa_id: int,
     extra_params: dict[str, Any] | None = None,
-    trusted_query: bool = False,
+    trusted_query: bool = False,  # Compatibilidad de llamada; no concede confianza.
 ):
-    query_hash = hashlib.sha256(sql_query.encode("utf-8")).hexdigest()[:12]
-    logger.info(f"[AUDIT SQL] Query generada interceptada hash={query_hash}")
-    safe_query, params, validation_error = validate_read_only_sql(sql_query, empresa_id, trusted_query)
+    safe_query, params, validation_error = validate_read_only_sql(sql_query, empresa_id)
     if validation_error:
         logger.error(f"[AUDIT SQL] Consulta bloqueada: {validation_error}")
         return None, validation_error
@@ -603,9 +571,13 @@ def execute_sql(
         data = [dict(zip(columns, row)) for row in rows]
         return data, None
     except Exception as e:
-        logger.error(f"[AUDIT SQL] Fallo de ejecución: {str(e)}")
+        registrar_error(logger, "copilot.sql.ejecucion", e, plantilla=sql_query.digest)
         # M2: Do not expose raw exception string to the client
         return None, "La consulta SQL no pudo ejecutarse. Verifica que los nombres de las tablas y columnas sean correctos."
+
+
+def _sql_etapa(nombre, *args, **kwargs):
+    return ejecutar_etapa(nombre, lambda: execute_sql(*args, **kwargs), lambda resultado: bool(resultado[1]))
 
 
 def calcular_kpis_resumen_multidimensional(db: Session, intento: Any, empresa_id: int) -> tuple[dict[str, Any], str]:
@@ -622,7 +594,7 @@ def calcular_kpis_resumen_multidimensional(db: Session, intento: Any, empresa_id
     condiciones = _condiciones_sql(intento, incluir_periodo=False, campo_abc="ca.abc" if abc else "pm.abc")
 
     def consulta(clientes: bool) -> str:
-        join_clientes = "LEFT JOIN clientes c ON c.id = vh.cliente_id AND c.empresa_id = p.empresa_id" if clientes or usa_clientes else ""
+        join_clientes = join_cliente("vh", opcional=True) if clientes or usa_clientes else ""
         columnas = (
             "COUNT(DISTINCT CASE WHEN vh.ingreso_total > 0 AND c.cliente_pk <> 'SIN-CLIENTE' THEN vh.cliente_id END) AS clientes_activos"
             if clientes else
@@ -635,7 +607,7 @@ def calcular_kpis_resumen_multidimensional(db: Session, intento: Any, empresa_id
             WHERE {condiciones} AND vh.fecha_venta BETWEEN :fecha_inicio AND :fecha_fin"""
 
     parametros = dict(intento.parametros)
-    filas, error = execute_sql(db, consulta(False), empresa_id, parametros, trusted_query=True)
+    filas, error = _sql_etapa("Indicadores de ventas", db, consulta_interna("copilot.kpi_ventas", consulta(False)), empresa_id, parametros, trusted_query=True)
     if error or not filas:
         db.rollback()
         return {"sin_registros_actuales": True, "comparacion_verificada": False}, "No se pudo calcular la cabecera ejecutiva con los filtros solicitados."
@@ -656,7 +628,7 @@ def calcular_kpis_resumen_multidimensional(db: Session, intento: Any, empresa_id
         inicio_prev, fin_prev = (intento.fecha_inicio_comparacion, intento.fecha_fin_comparacion) if intento.comparacion else _periodo_interanual_equivalente(intento.fecha_inicio, fin_actual)
         if inicio_prev and fin_prev:
             parametros_prev = {**parametros, "fecha_inicio": inicio_prev, "fecha_fin": fin_prev}
-            anteriores, error_prev = execute_sql(db, consulta(False), empresa_id, parametros_prev, trusted_query=True)
+            anteriores, error_prev = _sql_etapa("Indicadores del período comparable", db, consulta_interna("copilot.kpi_ventas", consulta(False)), empresa_id, parametros_prev, trusted_query=True)
             if error_prev:
                 db.rollback()
             anterior = (anteriores or [{}])[0] if not error_prev else {}
@@ -679,7 +651,7 @@ def calcular_kpis_resumen_multidimensional(db: Session, intento: Any, empresa_id
                 aviso += (" No se pudo consultar el período comparable; la variación no está disponible." if error_prev else " La comparación no está verificada: la base no es positiva o los períodos registrados no son equivalentes.")
             fiscal_prev = etiqueta_ejercicios_fiscales(inicio_prev, fin_prev)
             aviso += f" Último día con ventas: {fin_real:%d-%m-%Y}. Período comparable solicitado ({fiscal_prev}): {inicio_prev:%d-%m-%Y} – {fin_prev:%d-%m-%Y}."
-        clientes, error_clientes = execute_sql(db, consulta(True), empresa_id, parametros, trusted_query=True)
+        clientes, error_clientes = _sql_etapa("Clientes activos", db, consulta_interna("copilot.kpi_clientes", consulta(True)), empresa_id, parametros, trusted_query=True)
         if error_clientes:
             db.rollback()
             aviso += " No se pudieron calcular los clientes activos identificados."
@@ -699,22 +671,28 @@ def renderizar_rankings_compartidos(db: Session, intento: Any, empresa_id: int, 
         return "Los rankings compartidos de subidas y caídas admiten ventas en euros; solicita las otras métricas por separado."
     filtros = {k: v for k, v in intento.parametros.items() if not k.startswith("fecha_")}
     if set(filtros) - set(FILTROS):
+        marcar_ruta("orientacion")
         return "No puedo aplicar todos los filtros solicitados a este ranking. Indica familia, marca, familia/marca, sección, Product Manager o SKU."
     revision_inicial = revision_ventas(db, empresa_id)
     try:
-        fin_real = ultimo_dia_ventas(db, empresa_id, intento.fecha_inicio, intento.fecha_fin, filtros)
+        fin_real = ejecutar_etapa("Último dato del ranking", lambda: ultimo_dia_ventas(
+            db, empresa_id, intento.fecha_inicio, intento.fecha_fin, filtros))
         if not fin_real:
             return "No hay registros de ventas en el período y filtros solicitados; no se interpreta como ventas cero."
         fin_actual = intento.fecha_fin if intento.comparacion else fin_real
         actual = (intento.fecha_inicio, fin_actual)
         anterior = ((intento.fecha_inicio_comparacion, intento.fecha_fin_comparacion) if intento.comparacion else _periodo_interanual_equivalente(*actual))
-        if not anterior[0] or not anterior[1] or not comprobar_extremos_periodos(db, empresa_id, actual, anterior, filtros):
+        if not anterior[0] or not anterior[1] or not ejecutar_etapa("Cobertura del ranking", lambda: comprobar_extremos_periodos(
+                db, empresa_id, actual, anterior, filtros)):
             return "No puedo calcular rankings comparativos fiables: faltan registros o los extremos de los períodos no son equivalentes. La ausencia de movimientos no demuestra que falten cargas."
-    except Exception:
+    except Exception as error:
         db.rollback()
-        logger.exception("No se pudo verificar el período del ranking compartido")
+        registrar_error(logger, "copilot.ranking.cobertura", error)
+        marcar_ruta("error")
         return "No se pudo verificar la cobertura del ranking; no se han inventado variaciones."
     direcciones = [clave for clave, patron in (("caidas", r"\bcaídas?\b|\bcaidas?\b"), ("subidas", r"\bsubidas?\b")) if re.search(patron, texto)]
+    if intento.plan_direccion:
+        direcciones = ["caidas", "subidas"] if intento.plan_direccion == "ambas" else [intento.plan_direccion]
     nombres = {"sku": "Productos", "cliente": "Clientes", "seccion": "Secciones", "familia": "Familias"}
     fiscal_actual = etiqueta_ejercicios_fiscales(*actual)
     fiscal_anterior = etiqueta_ejercicios_fiscales(*anterior)
@@ -735,10 +713,12 @@ def renderizar_rankings_compartidos(db: Session, intento: Any, empresa_id: int, 
                 lineas.append(f"### {titulo}\n\nEste desglose todavía no está disponible para rankings comparativos.")
                 continue
             try:
-                filas = comparar_ventas_por_dimension(db, empresa_id, actual, anterior, dimension, filtros, direccion, intento.limites_dimensiones.get(dimension, intento.limite or 10))
-            except Exception:
+                filas = ejecutar_etapa(titulo, lambda: comparar_ventas_por_dimension(
+                    db, empresa_id, actual, anterior, dimension, filtros, direccion,
+                    intento.limites_dimensiones.get(dimension, intento.limite or 10)))
+            except Exception as error:
                 db.rollback()
-                logger.exception("No se pudo calcular el ranking %s", titulo)
+                registrar_error(logger, "copilot.ranking.calculo", error)
                 estados.append({"Bloque": titulo, "Estado": "Error de cálculo"})
                 estados_vista[bloque] = "Error de cálculo"
                 lineas.append(f"### {titulo}\n\nNo se pudo calcular este bloque; no se considera que tenga valor cero.")
@@ -775,9 +755,8 @@ def interpret_results(
     error: str = None,
     model_preference: str = "terra",
     contexto: str = "",
-    trusted_query: bool = False,
-    export_params: dict[str, Any] | None = None,
     usage_context: dict | None = None,
+    intento=None,
 ) -> str:
     if error:
         return (
@@ -797,6 +776,39 @@ def interpret_results(
     es_dossier = es_dossier_analitico(raw_data)
     total_records = len(raw_data) if isinstance(raw_data, list) else 0
     raw_data_truncated = raw_data[:50] if isinstance(raw_data, list) else raw_data
+
+    def respaldo(motivo, fallo=None):
+        if turno := medicion.get():
+            turno.respaldo_narracion = motivo
+            turno.remoto = None
+        if fallo is not None:
+            registrar_error(logger, "copilot.narracion", fallo, nivel=logging.WARNING)
+        else:
+            logger.info("Copilot utiliza el resumen determinista de la evidencia")
+        if es_dossier:
+            texto = renderizar_respuesta_analitica(raw_data)
+        elif (intento and isinstance(raw_data, list) and len(raw_data) == 1
+              and not intento.agrupacion and intento.fecha_inicio and intento.fecha_fin
+              and intento.medida in {"ventas_eur", "ventas_unidades", "margen_eur", "mgd_eur", "margen_pct", "mgd_pct"}
+              and (intento.medida in raw_data[0] or intento.comparacion)):
+            texto, _ = presentar_kpi_planificado(intento, raw_data[0])
+        else:
+            from .copilot_evidence import valor_visible
+            vista = crear_vista_informe({"medida": intento.medida if intento else None,
+                                        "resultados": {"datos": raw_data or []}})
+            bloque = vista["bloques"][0]
+            if not bloque["filas"]:
+                texto = "No hay datos verificables para el alcance solicitado."
+            else:
+                columnas = bloque["columnas"][:6]
+                ejemplos = ["; ".join(f"{col['etiqueta']}: {valor_visible(valor, col['unidad'])}"
+                                      for col, valor in zip(columnas, fila)) for fila in bloque["filas"][:3]]
+                texto = "Resumen de los datos calculados:\n\n" + "\n".join(f"- {fila}" for fila in ejemplos)
+                if total_records > len(ejemplos):
+                    texto += "\n\nEl detalle disponible está en la tabla."
+        emitir("evidence_check", estado="sustituido", texto=texto)
+        marker = build_metrics_marker(raw_data, sql_query)
+        return f"{texto}\n\n{marker}" if marker else texto
     
     truncation_warning = ""
     if total_records > 50:
@@ -804,11 +816,21 @@ def interpret_results(
 
     client = get_openai_client()
     if not client:
-        if es_dossier:
-            fallback = renderizar_respuesta_analitica(raw_data)
-            metrics_marker = build_metrics_marker(raw_data)
-            return f"{fallback}\n\n{metrics_marker}" if metrics_marker else fallback
-        return "⚠️ Error: API Key de OpenAI no configurada en el servidor."
+        return respaldo("no_disponible")
+
+    def narrar(prompt):
+        extra = {"on_delta": narracion_parcial} if canal.get() else {}
+        if generacion_copilot() == "6":
+            instrucciones, _, evidencia = prompt.partition("\nContexto Técnico Interno (OCULTO AL USUARIO):")
+            # La nota de muestra es variable. No cambia el prefijo ni el contrato.
+            if truncation_warning:
+                instrucciones = instrucciones.replace(truncation_warning, "")
+                evidencia = truncation_warning + "\n" + evidencia
+            return create_copilot_completion(
+                client, mensajes_estables(instrucciones, evidencia, history), model_preference,
+                version_diccionario=VERSION_DICCIONARIO, permite_continuar=True, **extra,
+            )
+        return create_copilot_completion(client, [{"role": "developer", "content": prompt}, *history], model_preference, **extra)
 
     if bool(get_copilot_model_profile(model_preference)["advanced"]):
         contrato_dossier = contrato_respuesta_analitica() if es_dossier else ""
@@ -835,16 +857,10 @@ Consulta SQL ejecutada: {sql_query}
 Resultado bruto de BD: {raw_data_truncated}
 Contexto del Negocio: {contexto}
 """
-        messages = [{"role": "developer", "content": INTERPRET_PROMPT}]
-        messages.extend(history)
-        
         try:
-            response, model_name = create_copilot_completion(client, messages, model_preference)
+            response, model_name = narrar(INTERPRET_PROMPT)
         except Exception as e:
-            logger.error("[AUDIT SQL] Error en API OpenAI (Interpretación avanzada): %s", e, exc_info=True)
-            if es_dossier:
-                return renderizar_respuesta_analitica(raw_data)
-            return "⚠️ **Error de comunicación:** No se pudo obtener la interpretación de la IA en este momento."
+            return respaldo("fallo_proveedor", e)
     else:
         INTERPRET_PROMPT = f"""
 Eres SupplyChain AI, un **Analista de Negocio y Datos Senior** experto en operaciones, inventario y finanzas.
@@ -867,18 +883,16 @@ Consulta SQL ejecutada: {sql_query}
 Resultado bruto de BD: {raw_data_truncated}
 Contexto del Negocio: {contexto}
 """
-        messages = [{"role": "developer", "content": INTERPRET_PROMPT}]
-        messages.extend(history)
-        
         try:
-            response, model_name = create_copilot_completion(client, messages, model_preference)
+            response, model_name = narrar(INTERPRET_PROMPT)
         except Exception as e:
-            logger.error("[AUDIT SQL] Error en API OpenAI (Interpretación): %s", e, exc_info=True)
-            return "⚠️ **Error de comunicación:** No se pudo obtener la interpretación de la IA en este momento."
+            return respaldo("fallo_proveedor", e)
     
     if usage_context:
         record_llm_usage(response=response, feature="copilot_interpretation", model=model_name, **usage_context)
     reply = PRESENTATION_MARKER_PATTERN.sub("", response.choices[0].message.content or "").strip()
+    if not reply:
+        return respaldo("respuesta_vacia")
     usage = getattr(response, "usage", None)
     if usage:
         logger.info(
@@ -888,12 +902,17 @@ Contexto del Negocio: {contexto}
             getattr(usage, "completion_tokens", None),
             getattr(usage, "total_tokens", None),
         )
-    if es_dossier and not respuesta_analitica_es_verificable(reply, raw_data):
-        logger.warning("La interpretación analítica no superó el contrato de evidencia; se usa el respaldo determinista.")
-        reply = renderizar_respuesta_analitica(raw_data)
-    # Adjuntamos el SQL oculto para el feature de CSV Export
-    if isinstance(raw_data, list) and len(raw_data) > 0:
-        reply += f"\n\n{build_sql_export_marker(sql_query, trusted_query, export_params)}"
+    if es_dossier:
+        emitir("evidence_check", estado="iniciado")
+        evidencia_valida = respuesta_analitica_es_verificable(reply, raw_data)
+        if not evidencia_valida:
+            if turno := medicion.get():
+                turno.remoto = None
+                turno.evidencia_fallida = True
+            logger.warning("La interpretación analítica no superó el contrato de evidencia; se usa el respaldo determinista.")
+            reply = renderizar_respuesta_analitica(raw_data)
+        emitir("evidence_check", estado="verificado" if evidencia_valida else "sustituido",
+               **({} if evidencia_valida else {"texto": reply}))
     metrics_marker = build_metrics_marker(raw_data, sql_query)
     if metrics_marker:
         reply += f"\n\n{metrics_marker}"
@@ -908,6 +927,8 @@ def process_copilot_chat(
     contexto: str = "",
     contexto_intencion: dict[str, Any] | None = None,
     _intento_forzado: Any = None,
+    _plan_repetir: dict | None = None,
+    _plan_confirmado: dict | None = None,
 ) -> str:
     if not history:
         return "No hay historial de mensajes."
@@ -916,27 +937,90 @@ def process_copilot_chat(
     usage_context = {"bind": db.get_bind(), "empresa_id": empresa_id}
     
     # Las preguntas agregadas frecuentes se resuelven con SQL parametrizado y exacto.
-    from .copilot_orchestrator import analizar_intencion, crear_consulta_semantica, resolver_periodo
+    from .copilot_orchestrator import _es_seguimiento, _fecha_hoy, analizar_intencion, crear_consulta_semantica, resolver_periodo, restaurar_intento, serializar_intento
     from .copilot_business_tools import buscar_senales, descomponer_variacion, semantic_context, serie_temporal
     from .copilot_fiscal import construir_resumen_fiscal, es_resumen_fiscal
+    from .copilot_compiler import (
+        Aclaracion, CATALOGOS, PlanInvalido, NoImplementado, PlanSemantico, compilar_plan,
+        resolver_valor_catalogo, ultimo_dato,
+    )
+    from .copilot_planner import aclaracion_publica, comprobar_anclas_explicitas, modo_planificador, planificar
+    modo = modo_planificador()
+    habilitado = modo != "off"
 
-    if _intento_forzado is None and es_resumen_fiscal(user_message):
+    def perfil_resuelto(intento=None, ruta=None):
+        if _intento_forzado is None and (turno := medicion.get()) and turno.auto_solicitado:
+            from .copilot_router import perfil_por_contrato
+            candidato = perfil_por_contrato(serializar_intento(intento), ruta=ruta)
+            turno.perfil_contrato = candidato
+            if turno.auto_por_contrato:
+                turno.perfil_usado = candidato
+                return candidato
+        return model_preference
+
+    if _intento_forzado is None and not (_plan_repetir or _plan_confirmado) and es_resumen_fiscal(user_message):
+        perfil_resuelto(ruta="gerencial")
+        marcar_ruta("dossier")
         _, inicio, fin = resolver_periodo("este año fiscal")
-        dossier = construir_resumen_fiscal(db, empresa_id, inicio, fin)
+        if inicio and fin:
+            emitir("interpretation", texto=f"Resumen fiscal · {inicio:%d/%m/%Y}–{fin:%d/%m/%Y} · comparación interanual")
+        dossier = ejecutar_etapa("Resumen fiscal", lambda: construir_resumen_fiscal(db, empresa_id, inicio, fin))
         texto = " ".join(filter(None, (dossier["introduccion"], dossier.get("comparabilidad"))))
         return f"{texto}\n\n{build_report_artifact_marker(dossier)}"
 
-    intento, aclaracion = analizar_intencion(history, contexto_intencion)
-    if _intento_forzado is not None:
-        intento, aclaracion = _intento_forzado, None
-    if aclaracion:
+    def responder_aclaracion(duda):
+        resultado = aclaracion_publica(duda, user_message)
+        if turno := medicion.get():
+            turno.aclaracion_plan = resultado
+            turno.propuestas_plan = duda.repropuestas
+            turno.pidio_aclaracion = True
+        emitir("clarification", **resultado)
+        marcar_ruta("orientacion")
+        return resultado["texto"]
+
+    intento, aclaracion = (_intento_forzado, None) if _intento_forzado else (
+        (restaurar_intento(_plan_repetir), None) if _plan_repetir else analizar_intencion(history, contexto_intencion))
+    if (habilitado and _intento_forzado is None and not (_plan_repetir or _plan_confirmado)
+            and (contexto_intencion or {}).get("plan_respuesta") and _es_seguimiento(user_message)
+            and not aclaracion):
+        # El parser antiguo no entiende el tipo de bloque ni las referencias
+        # relativas de un plan. No aceptar un seguimiento que las pueda perder.
+        intento = None
+    diff = None
+    if _plan_confirmado:
+        try:
+            if nativo := _plan_confirmado.get("intento_nativo"):
+                intento = restaurar_intento(nativo)
+                if intento is None:
+                    raise PlanInvalido("intento_nativo.invalido")
+            else:
+                intento, diff = compilar_plan(PlanSemantico.model_validate_json(json.dumps(_plan_confirmado)), db, empresa_id,
+                                              contexto_intencion, _fecha_hoy(), ultimo_dato(db, empresa_id))
+                comprobar_anclas_explicitas(user_message, intento)
+            aclaracion = None
+        except Aclaracion as duda:
+            return responder_aclaracion(duda)
+        except PlanInvalido as error:
+            if str(error).startswith("puente."):
+                return responder_aclaracion(Aclaracion("puente"))
+            marcar_ruta("orientacion")
+            return "La opción ya no se puede aplicar tal cual. Vuelve a indicar el filtro y período."
+    duda_metrica = bool(habilitado and aclaracion and aclaracion.startswith("¿Quieres analizar ventas en euros"))
+    if aclaracion and not duda_metrica:
+        if habilitado and "comercial asignado al cliente o por comercial de factura" in aclaracion:
+            return responder_aclaracion(Aclaracion("comercial"))
+        if turno := medicion.get():
+            turno.pidio_aclaracion = aclaracion.startswith("¿")
+        marcar_ruta("orientacion")
         return aclaracion
 
     # El Copilot consulta el mismo motor de señales que Control IA, sin SQL libre.
     normalized_message = user_message.lower()
-    if not (intento and intento.dimensiones) and any(term in normalized_message for term in ("qué está mal", "que esta mal", "señales", "senales", "alertas verificadas")):
+    if not (intento and (intento.dimensiones or intento.plan_respuesta)) and any(term in normalized_message for term in ("qué está mal", "que esta mal", "señales", "senales", "alertas verificadas")):
+        _interpretacion(intento)
         family_match = re.search(r"familia\s+['\"]?([^'\"?.!,]+)", user_message, flags=re.IGNORECASE)
-        signals = buscar_senales(db, empresa_id, entidad=family_match.group(1).strip() if family_match else None)
+        signals = ejecutar_etapa("Señales verificadas", lambda: buscar_senales(
+            db, empresa_id, entidad=family_match.group(1).strip() if family_match else None))
         if not signals:
             return "No hay señales verificadas activas para ese alcance. Esto no demuestra que no exista un problema: puede faltar histórico o un detector específico.\n\n" + guardar_resultado_simple(
                 None, [], block="senales", filtros={"familia": family_match.group(1).strip()} if family_match else {})
@@ -952,27 +1036,85 @@ def process_copilot_chat(
     # Las conversaciones simples no necesitan consultar el resumen empresarial.
     contexto_referencia = reference_data("CONTEXTO_NEGOCIO", (contexto or "No disponible")[:MAX_CONTEXT_PROMPT_CHARS])
     if not intento and is_conversational(user_message):
+        marcar_ruta("orientacion")
         return handle_conversational(user_message, contexto_referencia, usage_context, model_preference)
+
+    if habilitado and (not intento or modo == "always") and not (_plan_repetir or _plan_confirmado or _intento_forzado):
+        try:
+            plan, diff = planificar(db, empresa_id, user_message, contexto_intencion, model_preference)
+            intento = plan or intento
+        except Aclaracion as duda:
+            return responder_aclaracion(duda)
+        except NoImplementado as motivo:
+            marcar_ruta("orientacion", no_reconocida=True)
+            return f"No implementado: {motivo}. No he calculado una alternativa distinta."
+    if not intento and aclaracion:
+        if turno := medicion.get():
+            turno.pidio_aclaracion = aclaracion.startswith("¿")
+        marcar_ruta("orientacion")
+        return aclaracion
+    if diff:
+        emitir("intent_diff", **diff)
+    if intento and not intento.plan_respuesta and _intento_forzado is None:
+        dimensiones_catalogo = {campo: dim for dim, (_, _, campo) in CATALOGOS.items()}
+        dimensiones_catalogo["nombre_cliente"] = "cliente"
+        parametros = dict(intento.parametros)
+        for campo, literal in intento.parametros.items():
+            dimension = dimensiones_catalogo.get(campo)
+            if dimension is None:
+                continue  # Fechas y dimensiones cerradas ABC/XYZ.
+            canonico = CATALOGOS[dimension][2]
+            try:
+                valor = resolver_valor_catalogo(db, empresa_id, dimension, literal)
+            except Aclaracion as duda:
+                for _, valor in duda.candidatos:
+                    parciales = {k: v for k, v in parametros.items() if k != campo}
+                    parciales[canonico] = valor
+                    duda.repropuestas.append({"intento_nativo": serializar_intento(replace(intento, parametros=parciales))})
+                return responder_aclaracion(duda)
+            parametros.pop(campo, None)
+            parametros[canonico] = valor
+        if parametros != intento.parametros or _plan_confirmado:
+            intento = replace(intento, parametros=parametros)
+            if turno := medicion.get():
+                turno.contrato_plan = serializar_intento(intento)
+    if _intento_forzado is None:
+        _interpretacion(intento)
+        if intento and intento.plan_respuesta and (turno := medicion.get()):
+            turno.contrato_plan = serializar_intento(intento)
+    tipo_plan = intento.plan_respuesta if intento else None
+    if intento and not tipo_plan and not intento.dimensiones:
+        from .analitica_ventas import es_pregunta_gerencial
+        if (("precio" in normalized_message and "volumen" in normalized_message) or "descompon" in normalized_message):
+            ruta_auto = "puente"
+        elif es_pregunta_gerencial(user_message) and intento.comparacion:
+            ruta_auto = "gerencial"
+        else:
+            ruta_auto = None
+    else:
+        ruta_auto = None
+    model_preference = perfil_resuelto(intento, ruta_auto)
 
     from .copilot_context import construir_resumen_operativo
     contexto_analisis = contexto_referencia
     glosario = semantic_context(user_message)
     contexto_analisis = f"{contexto_analisis}\n\nDICCIONARIO SEMÁNTICO RECUPERADO:\n{glosario}".strip()
-    resumen_operativo = construir_resumen_operativo(db, empresa_id)
+    resumen_operativo = construir_resumen_operativo(db, empresa_id) if tipo_plan in (None, "gerencial") else None
     if resumen_operativo:
         contexto_analisis = f"{contexto_analisis}\n\n{resumen_operativo}".strip()
     contexto_analisis = contexto_analisis[:MAX_CONTEXT_PROMPT_CHARS]
 
     if intento:
-        if re.search(r"\b(?:caídas?|caidas?|subidas?)\b", normalized_message) and not intento.dimensiones:
+        if not tipo_plan and re.search(r"\b(?:caídas?|caidas?|subidas?)\b", normalized_message) and not intento.dimensiones:
             candidatas = tuple(nombre for nombre, patron in (("cliente", r"\bclientes?\b"), ("seccion", r"\bsecci[oó]n(?:es)?\b"), ("sku", r"\b(?:productos?|art[ií]culos?|referencias?|skus?)\b")) if re.search(patron, normalized_message))
             if len(candidatas) == 1:
                 return renderizar_rankings_compartidos(db, replace(intento, dimensiones=candidatas), empresa_id, normalized_message)
         if intento.dimensiones:
-            if re.search(r"\b(?:caídas?|caidas?|subidas?)\b", normalized_message):
+            if tipo_plan == "subidas_caidas" or (not tipo_plan and re.search(r"\b(?:caídas?|caidas?|subidas?)\b", normalized_message)):
                 return renderizar_rankings_compartidos(db, intento, empresa_id, normalized_message)
             if intento.metricas_solicitadas:
-                if re.search(r"(?:%\s*(?:mgd?|margen)|(?:mgd?|margen)\s*%|porcentaje\s+(?:de\s+)?(?:mgd?|margen))", normalized_message):
+                if not tipo_plan and re.search(r"(?:%\s*(?:mgd?|margen)|(?:mgd?|margen)\s*%|porcentaje\s+(?:de\s+)?(?:mgd?|margen))", normalized_message):
+                    marcar_ruta("orientacion")
                     return "En el análisis multidimensional aún no puedo combinar porcentajes de margen con otras métricas. Indica cada importe por separado o solicita el porcentaje en otra pregunta."
                 etiquetas = {"ventas_eur": "Ventas", "ventas_unidades": "Unidades", "margen_eur": "Margen bruto", "mgd_eur": "MGD"}
                 respuestas, bloques, estados_multimetrica, ventanas_bloques = [], {}, {}, {}
@@ -1008,8 +1150,10 @@ def process_copilot_chat(
             # Las tablas son deterministas: ninguna dimensión solicitada queda
             # a discreción del modelo ni desaparece por el ranking de SKU.
             if intento.medida in {"margen_pct", "mgd_pct"}:
+                marcar_ruta("orientacion")
                 return "El porcentaje de margen por varias dimensiones todavía requiere consultas separadas; no se ha calculado como una media de porcentajes."
             if intento.medida not in {"ventas_eur", "ventas_unidades", "margen_eur", "mgd_eur"}:
+                marcar_ruta("orientacion")
                 return "Para este resumen con varias dimensiones, indica una métrica: ventas, unidades, margen bruto o MGD."
             from .analitica_ventas import renderizar_desglose_agrupado, renderizar_ranking_sku
 
@@ -1037,7 +1181,7 @@ def process_copilot_chat(
             lineas = [f"## Resumen por dimensiones\n\nPeríodo solicitado ({fiscal_solicitado}): **{intento.fecha_inicio:%d-%m-%Y} – {intento.fecha_fin:%d-%m-%Y}**."]
             resultados: dict[str, Any] = {}
             resumen_kpis: dict[str, Any] | None = None
-            if intento.medida == "ventas_eur" and re.search(r"\bresumen\b", normalized_message):
+            if not tipo_plan and intento.medida == "ventas_eur" and re.search(r"\bresumen\b", normalized_message):
                 resumen_kpis, aviso_kpis = calcular_kpis_resumen_multidimensional(db, intento, empresa_id)
                 resultados["resumen"] = [resumen_kpis]
                 lineas.append(aviso_kpis)
@@ -1071,9 +1215,6 @@ def process_copilot_chat(
                         if meses_actuales > (12 if intento.comparacion else 50):
                             raise ValueError("La serie mensual requiere un período más corto")
                     sql, parametros = crear_consulta_semantica(subintento)
-                    # Una venta de la empresa no puede revelar un cliente de otra,
-                    # incluso si los datos de origen contienen una referencia errónea.
-                    sql = sql.replace("JOIN clientes c ON c.id = vh.cliente_id", "JOIN clientes c ON c.id = vh.cliente_id AND c.empresa_id = p.empresa_id")
                     if dimension and dimension != "sku":
                         # El top se ordena por valor del período actual y se
                         # limita en SQL, no tras recortar las primeras 1.000 filas.
@@ -1085,9 +1226,9 @@ def process_copilot_chat(
                                 sql = re.sub(r"ORDER BY (\w+) DESC\s*$", r"ORDER BY \1 ASC, agrupacion ASC", sql, flags=re.IGNORECASE)
                         sql = sql.rstrip() + " LIMIT :limite_dimension"
                         parametros = {**parametros, "limite_dimension": limite_dimension}
-                    filas, error = execute_sql(db, sql, empresa_id, parametros, trusted_query=True)
-                except Exception:
-                    logger.exception("[COPILOT MULTIDIMENSION] Error preparando bloque %s", etiqueta)
+                    filas, error = _sql_etapa(etiqueta, db, consulta_interna("copilot.multidimensional", sql), empresa_id, parametros, trusted_query=True)
+                except Exception as error:
+                    registrar_error(logger, "copilot.multidimensional.preparacion", error)
                     filas, error = None, "Error al preparar el bloque"
                 if error:
                     # Una consulta fallida deja abortada la transacción en PostgreSQL.
@@ -1133,6 +1274,12 @@ def process_copilot_chat(
                         corregidas.append(fila)
                     filas = corregidas
                 resultados[dimension or "total"] = filas
+                if canal.get():
+                    _publicar_vista(crear_vista_informe({
+                        "medida": intento.medida, "resultados": {dimension or "total": filas},
+                        "periodo_actual": {"inicio": intento.fecha_inicio, "fin": intento.fecha_fin},
+                        "periodo_anterior": {"inicio": intento.fecha_inicio_comparacion, "fin": intento.fecha_fin_comparacion},
+                    }))
                 estados.append({"Bloque": etiqueta, "Estado": "Calculado" if filas else "Sin filas"})
                 estados_vista[dimension or "total"] = estados[-1]["Estado"]
                 if dimension is None:
@@ -1229,9 +1376,9 @@ def process_copilot_chat(
             return "\n\n".join([*lineas, build_report_artifact_marker(informe)])
         if intento.medida == "resumen_financiero" or (intento.agrupacion == "mes" and intento.comparacion):
             sql_query, query_params = crear_consulta_semantica(intento)
-            raw_data, error = execute_sql(db, sql_query, empresa_id, query_params, trusted_query=True)
+            raw_data, error = _sql_etapa("Indicadores financieros", db, consulta_interna("copilot.financiero", sql_query), empresa_id, query_params, trusted_query=True)
             if error:
-                logger.error("[COPILOT DETERMINISTA] Consulta %s falló: %s", intento.descripcion, error)
+                logger.error("Copilot no pudo calcular los indicadores financieros")
                 return (
                     "⚠️ **No pude calcular esta comparación con los datos disponibles.**\n\n"
                     "La consulta analítica validada falló antes de generar resultados. No necesitas reformularla "
@@ -1289,7 +1436,7 @@ def process_copilot_chat(
             followups = build_followups_marker(intento)
             return "\n\n".join(parte for parte in (reply, metrics_marker, chart_marker, export_marker, followups) if parte)
 
-        if ("precio" in normalized_message and "volumen" in normalized_message) or "descompon" in normalized_message:
+        if tipo_plan == "puente" or (not tipo_plan and (("precio" in normalized_message and "volumen" in normalized_message) or "descompon" in normalized_message)):
             if intento.fecha_inicio and intento.fecha_fin and intento.fecha_inicio_comparacion and intento.fecha_fin_comparacion:
                 from .analitica_ventas import construir_grafico_puente_variacion, renderizar_puente_variacion
 
@@ -1298,12 +1445,13 @@ def process_copilot_chat(
                 # vuelve a familia en lugar de aplicar un filtro equivocado.
                 dimension_puente = intento.agrupacion if intento.agrupacion in {"familia", "marca", "seccion"} else "familia"
                 if any(k != dimension_puente and not k.startswith("fecha_") for k in intento.parametros):
+                    marcar_ruta("orientacion")
                     return "No puedo aplicar todos los filtros al análisis de precio, volumen y mix. Usa solo un filtro de la dimensión que quieras desglosar."
-                bridge = descomponer_variacion(
+                bridge = ejecutar_etapa("Efectos de precio, volumen y mix", lambda: descomponer_variacion(
                     db, empresa_id, (intento.fecha_inicio_comparacion, intento.fecha_fin_comparacion),
                     (intento.fecha_inicio, intento.fecha_fin), dimension_puente,
                     value=intento.parametros.get(dimension_puente),
-                )
+                ))
                 reply = renderizar_puente_variacion(
                     bridge,
                     dimension_puente,
@@ -1317,13 +1465,15 @@ def process_copilot_chat(
                 snapshot = guardar_resultado_simple(intento, bridge, block="puente", medida="ventas_eur",
                                                      filtros={dimension_puente: intento.parametros[dimension_puente]} if intento.parametros.get(dimension_puente) else {})
                 return "\n\n".join(parte for parte in (reply, chart_marker, followups, snapshot) if parte)
-        if any(term in normalized_message for term in ("serie temporal", "tendencia diaria", "evolución diaria", "evolucion diaria")) and intento.fecha_inicio and intento.fecha_fin:
+        if (tipo_plan == "serie" or (not tipo_plan and any(term in normalized_message for term in ("serie temporal", "tendencia diaria", "evolución diaria", "evolucion diaria")))) and intento.fecha_inicio and intento.fecha_fin:
             from .analitica_ventas import construir_grafico_serie_temporal, renderizar_serie_temporal
 
             metric = "mgd" if intento.medida.startswith("mgd") else "unidades" if intento.medida == "ventas_unidades" else "ventas"
             if any(k != "familia" and not k.startswith("fecha_") for k in intento.parametros):
+                marcar_ruta("orientacion")
                 return "No puedo aplicar todos los filtros a la serie diaria. Esta vista admite filtrar por familia de producto."
-            series = serie_temporal(db, empresa_id, metric, intento.fecha_inicio, intento.fecha_fin, family=intento.parametros.get("familia"))
+            series = ejecutar_etapa("Serie temporal", lambda: serie_temporal(
+                db, empresa_id, metric, intento.fecha_inicio, intento.fecha_fin, family=intento.parametros.get("familia")))
             reply = renderizar_serie_temporal(series, metric, intento.fecha_inicio, intento.fecha_fin)
             chart_marker = build_chart_marker(construir_grafico_serie_temporal(series, metric))
             followups = build_followups_marker(intento)
@@ -1361,17 +1511,17 @@ def process_copilot_chat(
             # El dossier global es para diagnósticos gerenciales. Las preguntas
             # de seguimiento deben ejecutar su desglose parametrizado, no repetir
             # el informe anterior ignorando filtro, SKU o agrupación solicitados.
-            and es_pregunta_gerencial(user_message)
+            and (tipo_plan == "gerencial" or (not tipo_plan and es_pregunta_gerencial(user_message)))
         )
         if usar_plan_analitico:
             from .copilot_orchestrator import detectar_comparacion, _periodo_interanual_equivalente
-            if not detectar_comparacion(user_message) and intento.fecha_inicio and intento.fecha_fin:
+            if not tipo_plan and not detectar_comparacion(user_message) and intento.fecha_inicio and intento.fecha_fin:
                 corte_sql = """
                     SELECT MAX(vh.fecha_venta) AS fecha_ultima
                     FROM ventas_historicas vh JOIN productos p ON p.id = vh.producto_id
                     WHERE p.empresa_id = :empresa_id AND vh.fecha_venta BETWEEN :fecha_inicio AND :fecha_fin
                 """
-                cortes, error_corte = execute_sql(db, corte_sql, empresa_id, {"fecha_inicio": intento.fecha_inicio, "fecha_fin": intento.fecha_fin}, trusted_query=True)
+                cortes, error_corte = _sql_etapa("Último dato disponible", db, consulta_interna("copilot.ultimo_dato", corte_sql), empresa_id, {"fecha_inicio": intento.fecha_inicio, "fecha_fin": intento.fecha_fin}, trusted_query=True)
                 if error_corte:
                     db.rollback()
                     return "No pude verificar la última fecha de ventas; no he calculado una comparación con un corte supuesto."
@@ -1386,6 +1536,7 @@ def process_copilot_chat(
                 intento = replace(intento, comparacion=True, fecha_inicio_comparacion=inicio_yoy, fecha_fin_comparacion=fin_yoy)
             plan_analitico = crear_plan_analitico_ventas(intento)
             if plan_analitico:
+                marcar_ruta("dossier")
                 inicio_plan = time.perf_counter()
                 bloques_fallidos: list[str] = []
                 dossier: dict[str, Any] = {
@@ -1400,9 +1551,9 @@ def process_copilot_chat(
                     "resultados": {},
                 }
                 for consulta in plan_analitico.consultas:
-                    datos, error = execute_sql(
-                        db,
-                        consulta.sql,
+                    datos, error = _sql_etapa(
+                        DIMENSIONES.get(consulta.nombre, consulta.nombre.replace("_", " ").capitalize()), db,
+                        consulta_interna("copilot.dossier", consulta.sql),
                         empresa_id,
                         consulta.parametros,
                         trusted_query=True,
@@ -1413,6 +1564,9 @@ def process_copilot_chat(
                         db.rollback()
                         continue
                     dossier["resultados"][consulta.nombre] = datos
+                    if canal.get() and consulta.nombre == "resumen" and datos and datos[0].get("fecha_maxima_actual"):
+                        actual = {**datos[0], "comparacion_verificada": False}
+                        build_metrics_marker({"resultados": {"resumen": [actual]}})
                 if not dossier["resultados"]:
                     marker = build_metrics_marker({"resultados": {"resumen": [{}]}})
                     return f"{marker}\n\nNo pude calcular el resumen general ni los desgloses. No se ha considerado que las ventas sean cero; inténtalo de nuevo.\n\n" + build_report_artifact_marker(
@@ -1481,17 +1635,18 @@ def process_copilot_chat(
                         respuesta = renderizar_respuesta_analitica(dossier)
                     else:
                         try:
+                            if canal.get():
+                                _publicar_vista(crear_vista_informe({**dossier, "medida": intento.medida}))
                             respuesta = interpret_results(
                                 history,
                                 "Dossier analitico multiconsulta: resumen, tendencia, impulsores y detalle por SKU.",
                                 dossier,
                                 model_preference=model_preference,
                                 contexto=contexto_analisis,
-                                trusted_query=True,
                                 usage_context=usage_context,
                             )
-                        except Exception:
-                            logger.exception("No se pudo narrar el dossier; se usa el respaldo determinista")
+                        except Exception as error:
+                            registrar_error(logger, "copilot.dossier.narracion", error)
                             from .analitica_ventas import renderizar_respuesta_analitica
                             respuesta = renderizar_respuesta_analitica(dossier)
                     if not comparacion_verificada:
@@ -1549,7 +1704,7 @@ def process_copilot_chat(
                     return "\n\n".join(parte for parte in (marker, fechas, aviso, respuesta, *tablas, seguimiento, informe) if parte)
 
         sql_query, query_params = crear_consulta_semantica(intento)
-        raw_data, error = execute_sql(db, sql_query, empresa_id, query_params, trusted_query=True)
+        raw_data, error = _sql_etapa(DIMENSIONES.get(intento.agrupacion, "Resultado"), db, consulta_interna("copilot.semantica", sql_query), empresa_id, query_params, trusted_query=True)
         nombres_periodos = etiquetas_comparacion_fiscal(
             intento.fecha_inicio, intento.fecha_fin, intento.fecha_inicio_comparacion, intento.fecha_fin_comparacion
         ) if intento.comparacion and intento.fecha_inicio_comparacion and intento.fecha_fin_comparacion else ("Período actual", "Período comparable")
@@ -1611,8 +1766,14 @@ def process_copilot_chat(
             export_marker = guardar_resultado_simple(intento, raw_data or [], block="mes")
             followups = build_followups_marker(intento)
             return "\n\n".join(parte for parte in (reply, export_marker, followups) if parte)
-        if not error and (not raw_data or (len(raw_data) == 1 and raw_data[0].get("productos") == 0 and not intento.agrupacion)):
+        if not error and (not raw_data or (len(raw_data) == 1 and raw_data[0].get("productos") == 0
+                and not intento.agrupacion and not (tipo_plan == "kpi" and intento.comparacion))):
             return "No encontré registros para los filtros solicitados. No se ha interpretado como cero.\n\n" + guardar_resultado_simple(intento, [])
+        if canal.get() and not error and raw_data and not intento.comparacion and not intento.agrupacion:
+            build_metrics_marker(raw_data, sql_query)
+        if tipo_plan == "kpi" and not error and raw_data:
+            reply, fila = presentar_kpi_planificado(intento, raw_data[0])
+            return reply + "\n\n" + guardar_resultado_simple(intento, [fila])
         reply = interpret_results(
             history,
             sql_query,
@@ -1620,18 +1781,18 @@ def process_copilot_chat(
             error,
             model_preference,
             contexto_analisis,
-            trusted_query=True,
-            export_params=query_params,
             usage_context=usage_context,
+            intento=intento,
         )
         followups = build_followups_marker(intento) if not error else ""
         if not error and raw_data:
-            reply = re.sub(r"<!-- sql_export: [^\n]* -->", "", reply).strip()
             reply += "\n\n" + guardar_resultado_simple(intento, raw_data, block=intento.agrupacion or "datos")
         elif error:
+            marcar_ruta("error")
             reply += "\n\n" + guardar_resultado_simple(intento, [], block=intento.agrupacion or "datos", estado="Error de cálculo")
         return f"{reply}\n\n{followups}" if followups else reply
 
+    marcar_ruta("orientacion", no_reconocida=True)
     return """No he podido identificar todavía una consulta analítica verificable para esa petición.
 
 Puedo preparar ventas, unidades, MG, MGD, inventario, rankings de referencias, comparativas entre periodos y análisis ABCXYZ. Indícame la métrica, el período y, si aplica, el detalle que quieres comparar. No necesitas usar nombres técnicos de la base de datos."""

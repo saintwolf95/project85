@@ -49,7 +49,11 @@ class AgentExecutionTests(unittest.TestCase):
         self.db.commit()
         self.assertEqual(read_execution(self.db, 1)["estado"], "interrumpida")
         new = ExecutionProgress(self.engine, 1, True, False)
+        # Un reloj de baja resolución puede dar el mismo inicio a ambas ejecuciones.
+        self.db.query(AgentExecutionRun).update({"inicio": datetime(2026, 12, 3, 10)})
+        self.db.commit()
         history = read_execution_history(self.db, 1)
+        self.assertEqual(history[0]["run_id"], new.run_id)
         self.assertEqual(history[1]["run_id"], old.run_id)
         self.assertEqual(history[1]["estado"], "interrumpida")
         self.assertEqual(history[1]["error_code"], "stale_execution")

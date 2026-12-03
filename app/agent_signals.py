@@ -10,6 +10,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import text
+from .sql_scope import join_cliente
 from sqlalchemy.orm import Session
 
 from .models import AgentSignal, AgentSignalFeedback
@@ -319,11 +320,11 @@ def _sales_signals(db: Session, empresa_id: int) -> list[dict]:
         if index in commercial_accepted and stats.get("persistente"):
             signals.append(signal)
 
-    amplitude_rows = db.execute(text("""
+    amplitude_rows = db.execute(text(f"""
         SELECT c.cliente_pk cliente, COALESCE(c.nombre, 'Cliente sin identificar') nombre, COALESCE(p.familia, 'Sin familia') familia,
           SUM(CASE WHEN v.fecha_venta BETWEEN :ps AND :pe THEN v.ingreso_total ELSE 0 END) previo,
           SUM(CASE WHEN v.fecha_venta BETWEEN :cs AND :ce THEN v.ingreso_total ELSE 0 END) actual
-        FROM ventas_historicas v JOIN productos p ON p.id=v.producto_id JOIN clientes c ON c.id=v.cliente_id
+        FROM ventas_historicas v JOIN productos p ON p.id=v.producto_id {join_cliente("v")}
         WHERE p.empresa_id=:empresa_id AND v.fecha_venta BETWEEN :ps AND :ce
         GROUP BY c.cliente_pk, COALESCE(c.nombre, 'Cliente sin identificar'), COALESCE(p.familia, 'Sin familia')
     """), params).mappings().all()
@@ -342,10 +343,10 @@ def _sales_signals(db: Session, empresa_id: int) -> list[dict]:
                 {"metodo": "perdida de amplitud de familias", "cliente": rows_by_family[0]["nombre"], "familias_base": len(base), "familias_actuales": len(current_families), "familias_perdidas": [row["familia"] for row in lost], "ventas_base_familias_perdidas_eur": impact,
                  "reglas_aplicadas": rule_evidence(cliente_estrategico=resolve_rule(db, empresa_id, "cliente_estrategico", cliente=customer, default=False, on_date=anchor))}))
 
-    price_rows = db.execute(text("""
+    price_rows = db.execute(text(f"""
         SELECT p.sku, COALESCE(p.familia, 'Sin familia') familia, c.cliente_pk cliente,
           SUM(v.ingreso_total) ventas, SUM(v.cantidad_vendida) unidades
-        FROM ventas_historicas v JOIN productos p ON p.id=v.producto_id JOIN clientes c ON c.id=v.cliente_id
+        FROM ventas_historicas v JOIN productos p ON p.id=v.producto_id {join_cliente("v")}
         WHERE p.empresa_id=:empresa_id AND v.fecha_venta BETWEEN :desde AND :ce
         GROUP BY p.sku, COALESCE(p.familia, 'Sin familia'), c.cliente_pk
     """), {"empresa_id": empresa_id, "desde": anchor - timedelta(days=89), "ce": anchor}).mappings().all()
@@ -382,9 +383,9 @@ def _sales_signals(db: Session, empresa_id: int) -> list[dict]:
         if stats.get("persistente_alza") and stats.get("p_value_alza", 1) <= FDR_ALPHA:
             signals.append(signal)
 
-    customer_history = db.execute(text("""
+    customer_history = db.execute(text(f"""
         SELECT c.cliente_pk cliente, COALESCE(c.nombre, 'Cliente sin identificar') nombre, v.fecha_venta fecha, SUM(v.ingreso_total) ventas
-        FROM ventas_historicas v JOIN productos p ON p.id=v.producto_id JOIN clientes c ON c.id=v.cliente_id
+        FROM ventas_historicas v JOIN productos p ON p.id=v.producto_id {join_cliente("v")}
         WHERE p.empresa_id=:empresa_id AND v.fecha_venta BETWEEN :desde AND :ce
         GROUP BY c.cliente_pk, COALESCE(c.nombre, 'Cliente sin identificar'), v.fecha_venta
         ORDER BY c.cliente_pk, v.fecha_venta
@@ -418,11 +419,11 @@ def _sales_signals(db: Session, empresa_id: int) -> list[dict]:
                 signals.append(_signal("lucia", "cliente_recuperado", "cliente", customer, after_return[0]["fecha"], anchor, 2, recovered_sales, .85, recovered_sales, 500,
                     {"metodo": "cliente que reaparece tras 180 dias", "cliente": history[0]["nombre"], "ultima_compra_previa": str(before_return[-1]["fecha"]), "primera_compra_retorno": str(after_return[0]["fecha"]), "venta_recuperada_eur": recovered_sales}, naturaleza="oportunidad"))
 
-    concentration = db.execute(text("""
+    concentration = db.execute(text(f"""
         WITH clientes AS (
           SELECT COALESCE(c.nombre, 'Cliente sin identificar') nombre, SUM(v.ingreso_total) ventas
           FROM ventas_historicas v JOIN productos p ON p.id=v.producto_id
-          LEFT JOIN clientes c ON c.id=v.cliente_id
+          {join_cliente("v", opcional=True)}
           WHERE p.empresa_id=:empresa_id AND v.fecha_venta BETWEEN :cs AND :ce GROUP BY COALESCE(c.nombre, 'Cliente sin identificar')
         ), total AS (SELECT SUM(ventas) ventas FROM clientes)
         SELECT COALESCE((SELECT SUM(ventas) FROM (SELECT ventas FROM clientes ORDER BY ventas DESC LIMIT 3) t),0) top3,
@@ -582,7 +583,7 @@ def _finance_signals(db: Session, empresa_id: int) -> list[dict]:
             filtered.append(signal)
     # Erosión por cliente y comercial, con bases suficientes y la misma relación MGD ponderada.
     for entity_sql, entity_type, detector in (("c.cliente_pk", "cliente", "erosion_mgd_cliente"), ("COALESCE(NULLIF(v.comercial_factura,''), 'Sin comercial')", "comercial", "erosion_mgd_comercial")):
-        joins = "LEFT JOIN clientes c ON c.id=v.cliente_id" if entity_type == "cliente" else "LEFT JOIN clientes c ON c.id=v.cliente_id"
+        joins = join_cliente("v", opcional=True)
         scoped = db.execute(text(f"""
             SELECT {entity_sql} entidad,
               SUM(CASE WHEN v.fecha_venta BETWEEN :ps AND :pe THEN v.ingreso_total ELSE 0 END) vp,
@@ -708,7 +709,7 @@ def _signal_evidence(signal: AgentSignal) -> dict:
 
 
 def build_evidence_bundle(db: Session, empresa_id: int, agent: str, limit: int = 7, signal_id: int | None = None) -> dict:
-    signals = get_active_signals(db, empresa_id, agent, limit)
+    signals = get_active_signals(db, empresa_id, agent, limit) if limit else []
     selected_signal = None
     if signal_id:
         selected_signal = db.query(AgentSignal).filter(

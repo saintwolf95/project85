@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from sqlalchemy import text
+from .sql_scope import join_cliente
 from sqlalchemy.orm import Session
 
 from .shared_sales import origen_ventas
@@ -57,7 +58,7 @@ def construir_resumen_fiscal(db: Session, empresa_id: int, inicio: date, fin: da
                    v.ingreso_total AS venta, v.margen_bruto_eur AS mg, v.margen_destino_eur AS mgd,
                    CASE WHEN v.fecha_venta >= :inicio THEN 1 ELSE 0 END AS vigente
             FROM {fuente} v JOIN productos p ON p.id = v.producto_id
-            WHERE p.empresa_id = :empresa AND (
+            WHERE p.empresa_id = :empresa_id AND (
                 v.fecha_venta BETWEEN :inicio AND :fin OR
                 v.fecha_venta BETWEEN :inicio_previo AND :fin_previo
             )
@@ -82,8 +83,8 @@ def construir_resumen_fiscal(db: Session, empresa_id: int, inicio: date, fin: da
         ), ventas_cliente AS (
             SELECT c.id, COALESCE(c.nombre, 'Sin nombre') AS nombre, c.cliente_pk AS codigo,
                    SUM(s.actual) AS actual, SUM(s.previo) AS previo
-            FROM secciones_cliente s JOIN clientes c ON c.id = s.cliente_id
-            WHERE c.empresa_id = :empresa AND c.cliente_pk <> 'SIN-CLIENTE'
+            FROM secciones_cliente s {join_cliente("s")}
+            WHERE c.cliente_pk <> 'SIN-CLIENTE'
             GROUP BY c.id, c.nombre, c.cliente_pk
         ), top_clientes AS (
             SELECT * FROM ventas_cliente WHERE actual > 0 ORDER BY actual DESC, id LIMIT 10
@@ -134,7 +135,7 @@ def construir_resumen_fiscal(db: Session, empresa_id: int, inicio: date, fin: da
         FROM impactos WHERE orden = 1
         ORDER BY tipo, orden
     """), {
-        "empresa": empresa_id, "inicio": inicio, "fin": fin,
+        "empresa_id": empresa_id, "inicio": inicio, "fin": fin,
         "inicio_previo": _corte_previo(inicio), "fin_previo": _corte_previo(fin),
         "corte_a": CORTE_PRINCIPAL, "corte_b": CORTE_SECUNDARIO,
     }).mappings().all()

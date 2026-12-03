@@ -707,7 +707,9 @@ class EvaluacionCopilotTests(unittest.TestCase):
         self.assertIn("10,00 €", respuesta_comparativa)
         self.assertNotIn("no coinciden", respuesta_comparativa)
         self.assertIn("Marca A", respuesta_comparativa)
-        self.assertIn("No hay registros de venta", respuesta_filtrada)
+        # Un valor desconocido no es un filtro válido sin ventas: se aclara antes de consultar.
+        self.assertIn("No encuentro ese valor", respuesta_filtrada)
+        self.assertIsNone(extract_signed_report_artifact(respuesta_filtrada))
         self.assertNotIn("Producto A", respuesta_filtrada)
         self.assertNotIn("No se pudo calcular", respuesta_filtrada)
         self.assertIn("Factura A", respuesta_comercial_factura)

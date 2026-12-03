@@ -152,23 +152,29 @@ class AccessPostgresTests(unittest.TestCase):
         url = make_url(os.environ["ACCESS_TEST_POSTGRES_URL"])
         self.assertEqual((url.drivername, url.host, url.database), ("postgresql+psycopg", "127.0.0.1", "fivemin_access_qa"))
         self.assertFalse(url.query)
-        from app import main
+        from pathlib import Path
         from fastapi import HTTPException
 
         engine = create_engine(url)
         self.addCleanup(engine.dispose)
         uid = uuid4()
         with engine.begin() as conn:
-            for table in (models.Empresa, models.Usuario):
+            for table in (models.Empresa, models.Usuario, models.Producto, models.Cliente,
+                          models.VentaHistorica, models.AgentInsights,
+                          models.InventarioHistorico, models.ProductoMetricas):
                 table.__table__.create(conn)
             conn.execute(text("CREATE SCHEMA auth"))
             conn.execute(text("CREATE TABLE auth.users (id uuid PRIMARY KEY, email text, deleted_at timestamptz)"))
             conn.execute(text("INSERT INTO auth.users (id, email) VALUES (:id, 'cliente@example.invalid')"), {"id": uid})
-            conn.execute(text("CREATE ROLE authenticated NOLOGIN"))
+            conn.execute(text("""DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+                    CREATE ROLE authenticated NOLOGIN;
+                END IF;
+            END $$"""))
             conn.execute(text("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO authenticated"))
-        with patch.object(main, "engine", engine):
-            main.ensure_access_schema()
-            main.ensure_access_schema()
+        ruta = Path(__file__).resolve().parents[1] / "migrations" / "V2.25_01__esquema_y_accesos.sql"
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.connection.driver_connection.execute(ruta.read_text(encoding="utf-8"), prepare=False)
         with Session(engine) as db:
             self.assertFalse(db.execute(text("SELECT has_table_privilege('authenticated', 'usuario_permisos', 'UPDATE')")).scalar_one())
             self.assertTrue(db.execute(text("SELECT relrowsecurity FROM pg_class WHERE oid = 'usuario_permisos'::regclass")).scalar_one())

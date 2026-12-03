@@ -6,6 +6,7 @@ from statistics import mean, pstdev
 from typing import Any
 
 from sqlalchemy import text
+from .sql_scope import join_cliente
 from sqlalchemy.orm import Session
 
 
@@ -33,17 +34,18 @@ def _clean(row: dict[str, Any]) -> dict[str, Any]:
 def build_company_data_readiness(db: Session, empresa_id: int) -> dict[str, Any]:
     """Resume cobertura y calidad sin exponer filas ni datos de otras empresas."""
     params = {"empresa_id": empresa_id}
-    sales = _clean(_scalar_row(db, """
+    sales = _clean(_scalar_row(db, f"""
         SELECT COUNT(vh.id) AS registros_ventas,
                COUNT(DISTINCT vh.producto_id) AS productos_con_ventas,
-               COUNT(DISTINCT vh.cliente_id) AS clientes_con_ventas,
+               COUNT(DISTINCT c.id) AS clientes_con_ventas,
                MIN(vh.fecha_venta) AS fecha_minima,
                MAX(vh.fecha_venta) AS fecha_maxima,
-               SUM(CASE WHEN vh.cliente_id IS NULL THEN 1 ELSE 0 END) AS ventas_sin_cliente,
+               SUM(CASE WHEN c.id IS NULL THEN 1 ELSE 0 END) AS ventas_sin_cliente,
                SUM(CASE WHEN p.familia IS NULL OR TRIM(p.familia) = '' THEN 1 ELSE 0 END) AS ventas_sin_familia,
                SUM(CASE WHEN vh.ingreso_total < 0 THEN 1 ELSE 0 END) AS ventas_negativas
         FROM ventas_historicas vh
         JOIN productos p ON p.id = vh.producto_id
+        {join_cliente("vh", opcional=True)}
         WHERE p.empresa_id = :empresa_id
     """, params))
     inventory = _clean(_scalar_row(db, """
@@ -92,7 +94,7 @@ def build_agent_dossier(db: Session, empresa_id: int, agent_name: str) -> dict[s
         "inicio_7d_anterior": anchor - timedelta(days=13),
         "fin_7d_anterior": anchor - timedelta(days=7),
     }
-    sales = _clean(_scalar_row(db, """
+    sales = _clean(_scalar_row(db, f"""
         SELECT
           COALESCE(SUM(CASE WHEN vh.fecha_venta >= :inicio_30d THEN vh.ingreso_total ELSE 0 END), 0) AS ventas_30d,
           COALESCE(SUM(CASE WHEN vh.fecha_venta BETWEEN :inicio_anterior AND :fin_anterior THEN vh.ingreso_total ELSE 0 END), 0) AS ventas_30d_anteriores,
@@ -105,10 +107,11 @@ def build_agent_dossier(db: Session, empresa_id: int, agent_name: str) -> dict[s
           COALESCE(SUM(CASE WHEN vh.fecha_venta BETWEEN :inicio_anterior AND :fin_anterior THEN vh.margen_destino_eur ELSE 0 END), 0) AS mgd_30d_anterior,
           COALESCE(SUM(CASE WHEN vh.fecha_venta >= :inicio_7d THEN vh.ingreso_total ELSE 0 END), 0) AS ventas_7d,
           COALESCE(SUM(CASE WHEN vh.fecha_venta BETWEEN :inicio_7d_anterior AND :fin_7d_anterior THEN vh.ingreso_total ELSE 0 END), 0) AS ventas_7d_anteriores,
-          COUNT(DISTINCT CASE WHEN vh.fecha_venta >= :inicio_30d THEN vh.cliente_id END) AS clientes_activos_30d,
+          COUNT(DISTINCT CASE WHEN vh.fecha_venta >= :inicio_30d THEN c.id END) AS clientes_activos_30d,
           COALESCE(SUM(CASE WHEN vh.fecha_venta >= :inicio_30d AND NULLIF(TRIM(vh.kd), '') IS NOT NULL THEN vh.ingreso_total ELSE 0 END), 0) AS ventas_kd_30d
         FROM ventas_historicas vh
         JOIN productos p ON p.id = vh.producto_id
+        {join_cliente("vh", opcional=True)}
         WHERE p.empresa_id = :empresa_id
     """, params))
     ventas_30d = float(sales.get("ventas_30d") or 0)
@@ -141,15 +144,15 @@ def build_agent_dossier(db: Session, empresa_id: int, agent_name: str) -> dict[s
         GROUP BY COALESCE(p.familia, 'Sin familia')
         ORDER BY ventas_eur DESC LIMIT 1
     """, params))
-    customer_concentration = _clean(_scalar_row(db, """
+    customer_concentration = _clean(_scalar_row(db, f"""
         SELECT COALESCE(SUM(r.ventas_cliente), 0) AS ventas_top_10_clientes
         FROM (
           SELECT SUM(vh.ingreso_total) AS ventas_cliente
           FROM ventas_historicas vh
           JOIN productos p ON p.id = vh.producto_id
+          {join_cliente("vh")}
           WHERE p.empresa_id = :empresa_id AND vh.fecha_venta >= :inicio_30d
-                AND vh.cliente_id IS NOT NULL
-          GROUP BY vh.cliente_id
+          GROUP BY c.id
           ORDER BY ventas_cliente DESC LIMIT 10
         ) r
     """, params))
@@ -188,24 +191,25 @@ def build_agent_dossier(db: Session, empresa_id: int, agent_name: str) -> dict[s
           - SUM(CASE WHEN vh.fecha_venta BETWEEN :inicio_anterior AND :fin_anterior THEN vh.ingreso_total ELSE 0 END)
         ) DESC LIMIT 10
     """, params)
-    customer_leaders = _rows(db, """
+    customer_leaders = _rows(db, f"""
         SELECT c.cliente_pk, c.nombre AS cliente, c.tipo_cliente,
                SUM(vh.ingreso_total) AS ventas_eur,
                SUM(vh.margen_destino_eur) AS mgd_eur
         FROM ventas_historicas vh
         JOIN productos p ON p.id = vh.producto_id
-        JOIN clientes c ON c.id = vh.cliente_id
+        {join_cliente("vh")}
         WHERE p.empresa_id = :empresa_id AND vh.fecha_venta >= :inicio_30d
         GROUP BY c.id, c.cliente_pk, c.nombre, c.tipo_cliente
         ORDER BY ventas_eur DESC LIMIT 8
     """, params) if readiness["clientes_disponibles"] else []
-    commercial_leaders = _rows(db, """
+    commercial_leaders = _rows(db, f"""
         SELECT COALESCE(NULLIF(TRIM(vh.comercial_factura), ''), 'Sin comercial') AS comercial,
                SUM(vh.ingreso_total) AS ventas_eur,
                SUM(vh.margen_destino_eur) AS mgd_eur,
-               COUNT(DISTINCT vh.cliente_id) AS clientes
+               COUNT(DISTINCT c.id) AS clientes
         FROM ventas_historicas vh
         JOIN productos p ON p.id = vh.producto_id
+        {join_cliente("vh", opcional=True)}
         WHERE p.empresa_id = :empresa_id AND vh.fecha_venta >= :inicio_30d
         GROUP BY COALESCE(NULLIF(TRIM(vh.comercial_factura), ''), 'Sin comercial')
         ORDER BY ventas_eur DESC LIMIT 8

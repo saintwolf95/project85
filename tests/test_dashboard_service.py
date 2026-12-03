@@ -142,7 +142,7 @@ class DashboardBreakdownTests(unittest.TestCase):
                 );
             """))
             connection.execute(text("""
-                CREATE TABLE clientes (id INTEGER PRIMARY KEY, cliente_pk TEXT, nombre TEXT);
+                CREATE TABLE clientes (id INTEGER PRIMARY KEY, empresa_id INTEGER NOT NULL, cliente_pk TEXT, nombre TEXT);
             """))
             connection.execute(text("""
                 CREATE TABLE ventas_historicas (
@@ -154,8 +154,8 @@ class DashboardBreakdownTests(unittest.TestCase):
             """))
             connection.execute(text("INSERT INTO productos VALUES (1, 1, 'F', 'M', 'F-M', 'S', 'PM', 'SKU-1')"))
             connection.execute(text("""
-                INSERT INTO clientes VALUES (1, 'CLI-1', 'Cliente homónimo'),
-                                             (2, 'CLI-2', 'Cliente homónimo')
+                INSERT INTO clientes VALUES (1, 1, 'CLI-1', 'Cliente homónimo'),
+                                             (2, 1, 'CLI-2', 'Cliente homónimo')
             """))
             connection.execute(text("""
                 INSERT INTO ventas_historicas VALUES

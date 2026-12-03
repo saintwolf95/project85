@@ -36,7 +36,7 @@ def read_execution(db: Session, empresa_id: int) -> dict | None:
 def read_execution_history(db: Session, empresa_id: int, limit: int = 20) -> list[dict]:
     runs = db.query(AgentExecutionRun).filter(
         AgentExecutionRun.empresa_id == empresa_id,
-    ).order_by(AgentExecutionRun.inicio.desc()).limit(limit).all()
+    ).order_by(AgentExecutionRun.inicio.desc(), AgentExecutionRun.id.desc()).limit(limit).all()
     if not runs:
         return []
     run_ids = [item.run_id for item in runs]

@@ -7,12 +7,13 @@ from datetime import date
 from typing import Any
 
 from sqlalchemy import text
+from .sql_scope import join_cliente
 from sqlalchemy.orm import Session
 
 
 DIMENSIONES = {
     "sku": ("CAST(p.id AS TEXT)", "COALESCE(p.sku, 'Sin SKU')", "COALESCE(p.nombre, 'Sin nombre')", ""),
-    "cliente": ("CAST(c.id AS TEXT)", "COALESCE(c.cliente_pk, 'Sin identificar')", "COALESCE(c.nombre, 'Sin nombre cliente')", "JOIN clientes c ON c.id = v.cliente_id AND c.empresa_id = p.empresa_id"),
+    "cliente": ("CAST(c.id AS TEXT)", "COALESCE(c.cliente_pk, 'Sin identificar')", "COALESCE(c.nombre, 'Sin nombre cliente')", join_cliente("v")),
     "seccion": ("COALESCE(NULLIF(TRIM(p.seccion), ''), 'Sin sección')", "COALESCE(NULLIF(TRIM(p.seccion), ''), 'Sin sección')", "COALESCE(NULLIF(TRIM(p.seccion), ''), 'Sin sección')", ""),
     "familia": ("COALESCE(NULLIF(TRIM(p.familia), ''), 'Sin familia')", "COALESCE(NULLIF(TRIM(p.familia), ''), 'Sin familia')", "COALESCE(NULLIF(TRIM(p.familia), ''), 'Sin familia')", ""),
 }

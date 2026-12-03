@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, Minus } from 'lucide-react';
-import type { CopilotCell, CopilotResultBlock, CopilotResultView } from '../../services/api';
+import type { CopilotAccion, CopilotCell, CopilotFilaInteractiva, CopilotResultBlock, CopilotResultView } from '../../services/api';
+import { MenuFilaCopilot } from './CopilotAcciones';
 
 const units: Record<string, string> = { eur: '€', porcentaje: '%', pp: 'p. p.', dias: 'días', unidades: 'unidades' };
 const labels = { calculado: 'Calculado', sin_datos: 'Sin datos', error: 'No se pudo calcular', no_disponible: 'No disponible' };
@@ -82,7 +83,11 @@ export function CopilotResultCards({ result }: { result: CopilotResultView }) {
   );
 }
 
-export function CopilotResultMeta({ result }: { result: CopilotResultView }) {
+export function CopilotResultMeta({ result, elegir, deshabilitado }: {
+  result: CopilotResultView; elegir?: (accion: CopilotAccion) => void; deshabilitado?: boolean;
+}) {
+  const chips: { nombre: string; valor: CopilotCell; accion?: CopilotAccion }[] =
+    result.interaccion?.filtros.length ? result.interaccion.filtros : result.filtros;
   return (
     <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-700 sm:p-4 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-300">
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -93,14 +98,24 @@ export function CopilotResultMeta({ result }: { result: CopilotResultView }) {
         <div><dt className="inline font-semibold">Período analizado: </dt><dd className="inline">{result.periodo_actual?.etiqueta ?? 'Sin ventana fechada'}</dd></div>
         {result.periodo_anterior && <div><dt className="inline font-semibold">Frente a: </dt><dd className="inline">{result.periodo_anterior.etiqueta}</dd></div>}
         <div><dt className="inline font-semibold">Último dato observado: </dt><dd className="inline">{result.ultimo_dato?.split('-').reverse().join('/') || 'No disponible'}</dd></div>
-        {result.filtros.length > 0 && <div><dt className="inline font-semibold">Filtros: </dt><dd className="inline">{result.filtros.map(filter => `${filter.nombre}: ${formatCell(filter.valor, 'texto')}`).join(' · ')}</dd></div>}
+        {chips.length > 0 && <div className="sm:col-span-2"><dt className="font-semibold">Filtros aplicados</dt>
+          <dd className="flex flex-wrap gap-1">{chips.map(filter => {
+            const etiqueta = `${filter.nombre}: ${formatCell(filter.valor, 'texto')}`;
+            const accion = filter.accion;
+            return accion && elegir
+              ? <button key={filter.nombre} type="button" disabled={deshabilitado} onClick={() => elegir(accion)}
+                  aria-label={`Quitar filtro ${etiqueta}`} className="rounded-full border border-blue-200 px-2 disabled:opacity-60 dark:border-slate-600">{etiqueta} ×</button>
+              : <span key={filter.nombre} className="rounded-full border border-slate-300 px-2 dark:border-slate-600">{etiqueta}</span>;
+          })}</dd></div>}
       </dl>
       {result.aviso && <p className="mt-2 border-t border-slate-200 pt-2 dark:border-slate-700">{result.aviso}</p>}
     </div>
   );
 }
 
-function ResultBlock({ block }: { block: CopilotResultBlock }) {
+function ResultBlock({ block, filas, elegir, deshabilitado }: { block: CopilotResultBlock;
+  filas?: Record<string, CopilotFilaInteractiva>; elegir?: (accion: CopilotAccion) => void; deshabilitado?: boolean;
+}) {
   const [page, setPage] = useState(0);
   const start = page * ROWS_PER_PAGE;
   const shown = block.filas.slice(start, start + ROWS_PER_PAGE);
@@ -118,11 +133,14 @@ function ResultBlock({ block }: { block: CopilotResultBlock }) {
         <div className="copilot-table-scroll mt-2! mb-1!" role="region" aria-label={`Tabla: ${block.titulo}`} tabIndex={0}>
           <table className="w-full text-left text-[13px]">
             <thead className="bg-slate-100 dark:bg-slate-900">
-              <tr>{block.columnas.map(col => <th scope="col" className="min-w-24 px-3 py-2" key={col.clave}>{col.etiqueta}</th>)}</tr>
+              <tr>{block.columnas.map(col => <th scope="col" className="min-w-24 px-3 py-2" key={col.clave}>{col.etiqueta}</th>)}
+                {filas && elegir && <th scope="col" className="px-3 py-2">Acciones</th>}</tr>
             </thead>
             <tbody>{shown.map((row, i) => (
               <tr key={start + i} className="border-t border-slate-200 dark:border-slate-700">
                 {block.columnas.map((col, j) => <td className={`px-3 py-2 ${col.unidad !== 'texto' ? 'whitespace-nowrap text-right tabular-nums' : 'min-w-28'}`} key={col.clave}>{formatCell(row[j], col.unidad)}</td>)}
+                {filas && elegir && <td className="px-3 py-2">{filas[start + i] &&
+                  <MenuFilaCopilot fila={filas[start + i]} elegir={elegir} deshabilitado={deshabilitado} />}</td>}
               </tr>
             ))}</tbody>
           </table>
@@ -140,6 +158,9 @@ function ResultBlock({ block }: { block: CopilotResultBlock }) {
   );
 }
 
-export function CopilotResultTables({ result }: { result: CopilotResultView }) {
-  return <div className="space-y-3">{result.bloques.map(block => <ResultBlock key={block.clave} block={block} />)}</div>;
+export function CopilotResultTables({ result, elegir, deshabilitado }: {
+  result: CopilotResultView; elegir?: (accion: CopilotAccion) => void; deshabilitado?: boolean;
+}) {
+  return <div className="space-y-3">{result.bloques.map(block => <ResultBlock key={block.clave} block={block}
+    filas={result.interaccion?.filas[block.clave]} elegir={elegir} deshabilitado={deshabilitado} />)}</div>;
 }

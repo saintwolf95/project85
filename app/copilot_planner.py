@@ -248,6 +248,7 @@ def _planificar(db, empresa_id, pregunta, contexto_previo, perfil):
 
 def aclaracion_publica(duda, pregunta):
     mensajes = {
+        "ambito": "Hay varias coincidencias. ¿Cuál quieres analizar?",
         "comercial": "¿Quieres desglosar por comercial asignado al cliente o por comercial de factura?",
         "metrica": "¿Qué métrica quieres consultar?",
         "periodo": "¿Qué período quieres consultar?",
@@ -257,6 +258,7 @@ def aclaracion_publica(duda, pregunta):
         "puente": "No pude verificar que mi interpretación conserve los efectos, períodos y desglose del puente. ¿Puedes precisar los dos períodos y la dimensión?",
     }
     etiquetas = {
+        "ambito": [(label, f"elige {label}") for label, _ in duda.candidatos],
         "comercial": [("Comercial asignado", "usa el comercial asignado al cliente"),
                       ("Comercial de factura", "usa el comercial de factura")],
         "metrica": [(v[0], f"la métrica es {v[0]}") for k, v in METRICAS.items() if k != "clientes_activos"],
@@ -264,7 +266,7 @@ def aclaracion_publica(duda, pregunta):
         "comparacion": [("Mismo período del año anterior", "compara con el mismo período del año anterior"),
                         ("Sin comparación", "muestra solo el período actual, sin comparación")],
         "filtro": [(label, f"para el filtro {DIMENSIONES[duda.dimension][0]} utiliza solo el valor exacto {json.dumps(value, ensure_ascii=False)}")
-                   for label, value in duda.candidatos],
+                   for label, value in duda.candidatos if duda.campo == "filtro"],
         "puente": [],
     }
     def pregunta_opcion(label, frase):

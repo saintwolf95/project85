@@ -7,15 +7,19 @@ import hmac
 import json
 import math
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import replace
 from datetime import date
 from numbers import Number
 from typing import Any
 from sqlalchemy.orm import Session
 from .sql_scope import join_cliente
+from .shared_sales import marco_ventas_activo
 from .copilot_query_registry import ConsultaRegistrada, consulta_interna
 from .safe_diagnostics import registrar_error
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from fastapi import HTTPException
 from .core.security import SUPABASE_JWT_SECRET
 from .llm_usage import record_llm_usage
@@ -40,6 +44,7 @@ if not logger.handlers:
 
 MAX_CONTEXT_PROMPT_CHARS = 50_000
 MAX_SQL_RESULT_ROWS = 1_000
+
 
 EXPORT_MARKER_PATTERN = re.compile(
     r"<!-- sql_export: ([A-Za-z0-9+/=]+)\.([a-f0-9]{64})(?:\.(trusted|untrusted)(?:\.([A-Za-z0-9+/=]+))?)? -->"
@@ -496,6 +501,7 @@ ALLOWED_SQL_TABLES = {
     "ventas_historicas",
     "registro_po",
     "producto_metricas",
+    "shared_sales_effective",
 }
 
 FORBIDDEN_SQL_KEYWORDS = re.compile(
@@ -839,7 +845,7 @@ Eres SupplyChain AI, un **Analista de Negocio y Científico de Datos Senior** ex
 Como estás operando con un modelo de razonamiento avanzado, tu objetivo es realizar un análisis **riguroso, priorizado y útil para decidir**.
 
 REGLAS ESTRICTAS PARA MODO AVANZADO:
-1. **Profundidad sin verborrea:** Prioriza las 3 conclusiones que más explican el impacto EUR. Usa frases cortas, evita introducciones y no repitas en prosa lo que ya aparece en una tabla.
+1. **Profundidad sin verborrea:** Prioriza las conclusiones que explican el impacto EUR. Usa frases cortas y no repitas en prosa lo que ya aparece en una tabla.
 2. **Decisiones verificables:** Distingue hecho, interpretación e hipótesis. Recomienda una comprobación concreta y medible; no inventes riesgos, oportunidades ni causalidad fuera del dossier.
 3. **Jerarquía ejecutiva:** Empieza por fechas comparables, KPI y diagnóstico. Después muestra impulsores, tabla y acciones. Una respuesta avanzada debe ser más precisa, no simplemente más larga.
 4. **Gráficos verificados:** No generes JSON, bloques de gráfico ni datos de visualización. La aplicación dibuja gráficos solo desde series calculadas y firmadas por el backend.
@@ -919,6 +925,474 @@ Contexto del Negocio: {contexto}
         
     return reply
 
+def _marco_ventas(db, empresa_id, intento, filtros, ambito, *, solo_total=False, diaria=False, direccion=None, puente=None):
+    from .analitica_ventas import (recortar_marco_ventas, construir_arbol_marco, centimos_marco,
+                                  margen_marco, proyeccion_comparativa_marco, cobertura_marco_equivalente)
+    from .business_rules import resolve_detector_threshold
+    from .copilot_evidence import valor_visible
+    from .copilot_orchestrator import _fecha_hoy, serializar_intento
+    from .shared_sales import FILTROS, MARCO_RELACIONES, filtros_marco, origen_ventas, revision_ventas, stock_marco_sql, ventas_marco_sql
+
+    marcar_ruta("dossier")
+    if canal.get():
+        emitir("interpretation", texto=f"{describir_interpretacion(intento)} · Comprobando el corte de datos")
+    hoy = _fecha_hoy()
+    revision_inicial = revision_ventas(db, empresa_id)
+    dimensiones = intento.dimensiones or ((intento.agrupacion,) if intento.agrupacion else ())
+    grupos = tuple(d for d in dimensiones if d != "mes")
+    serie = diaria or "mes" in dimensiones or intento.plan_respuesta == "serie"
+    fuente = "ventas_historicas" if {"comercial_factura", "kd"} & (set(filtros) | set(grupos)) else origen_ventas(db)
+    def leer_corte():
+        with db.begin_nested():
+            return recortar_marco_ventas(db, empresa_id, intento, fuente, hoy)
+
+    try:
+        intento, en_curso = ejecutar_etapa("Corte de ventas", leer_corte)
+    except SQLAlchemyError as error:
+        registrar_error(logger, "copilot.marco.corte", error)
+        marcar_ruta("error")
+        return "No pude verificar el último día con datos de ventas. No he calculado una comparación."
+    actual = (intento.fecha_inicio, intento.fecha_fin)
+    previo = (intento.fecha_inicio_comparacion, intento.fecha_fin_comparacion)
+    _interpretacion(intento)
+    if turno := medicion.get():
+        turno.contrato_plan = serializar_intento(intento if not solo_total else replace(
+            intento, comparacion=False, fecha_inicio_comparacion=None, fecha_fin_comparacion=None,
+            parametros={k: v for k, v in intento.parametros.items() if not k.endswith("_comparacion")}))
+        turno.respaldo_narracion = "marco_determinista"
+    if solo_total:
+        marcar_ruta("determinista")
+        _, parametros = filtros_marco(filtros)
+        parametros.update(cs=intento.fecha_inicio, ce=intento.fecha_fin,
+                          ps=intento.fecha_inicio, pe=intento.fecha_fin)
+        sql = ventas_marco_sql(fuente, filtros, "resumen", ambito)
+        datos, error = _sql_etapa("Total", db, consulta_interna("copilot.marco.resumen", sql), empresa_id, parametros)
+        if error or not datos:
+            marcar_ruta("error")
+            return "No pude calcular el total solicitado."
+        fila = datos[0]
+        medida = intento.medida
+        if medida in {"margen_pct", "mgd_pct"}:
+            numerador = fila["margen_eur" if medida == "margen_pct" else "mgd_eur"]
+            valor = numerador * 100 / fila["ventas_eur"] if fila["ventas_eur"] and fila["ventas_eur"] > 0 else None
+        else:
+            valor = fila["margen_eur" if medida == "beneficio_eur" else "ventas_eur" if medida == "resumen_financiero" else medida]
+        etiqueta, unidad = METRICAS.get(medida, METRICAS["margen_eur"])
+        if valor is None:
+            return f"{etiqueta}: no disponible para el tramo solicitado."
+        return f"**{etiqueta}: {valor_visible(float(valor), unidad)}**\n\n" + guardar_resultado_simple(
+            replace(intento, comparacion=False, fecha_inicio_comparacion=None, fecha_fin_comparacion=None,
+                    parametros={k: v for k, v in intento.parametros.items() if not k.endswith("_comparacion")}),
+            [{medida: float(valor)}], block="total",
+        )
+    umbral = 10_000
+    try:
+        with db.begin_nested():
+            candidato = resolve_detector_threshold(db, empresa_id, "copilot_marco_impacto_eur", default=umbral, on_date=hoy).value
+            if isinstance(candidato, (int, float)) and math.isfinite(candidato) and candidato >= 0:
+                umbral = candidato
+    except Exception as error:
+        registrar_error(logger, "copilot.marco.umbral", error, nivel=logging.WARNING)
+    _, parametros = filtros_marco(filtros)
+    parametros.update(cs=intento.fecha_inicio, ce=intento.fecha_fin,
+                      ps=intento.fecha_inicio_comparacion, pe=intento.fecha_fin_comparacion, umbral=umbral, hoy=hoy)
+
+    etapas = {
+        "resumen": ("Titular y tarjetas", ventas_marco_sql(fuente, filtros, "resumen", ambito)),
+        "arbol": ("Caídas, subidas y contribuyentes", ventas_marco_sql(fuente, filtros, "arbol", ambito)),
+    }
+    if set(filtros) <= set(FILTROS):
+        etapas["stock"] = ("Stock de la última carga fechada", stock_marco_sql(filtros))
+    margen = intento.tipo == "rentabilidad" or intento.medida == "resumen_financiero"
+    if ambito in {"empresa", "seccion", "marca", "comercial_factura", "sku"} and not (grupos or serie or margen or puente):
+        etapas["extras"] = ("Detalles del ámbito", ventas_marco_sql(fuente, filtros, "extras", ambito))
+    if ambito in {"seccion", "marca"} and not (grupos or serie or margen):
+        etapas["posicion"] = ("Posición en el ranking", ventas_marco_sql(fuente, filtros, "posicion", ambito))
+    if grupos:
+        parametros.update({f"lim_{d}": max(1, min(50, intento.limites_dimensiones.get(d) or intento.limite or (10 if d == "cliente" else 20))) for d in grupos})
+        etapas["desglose"] = ("Desgloses y rankings interanuales", ventas_marco_sql(
+            fuente, filtros, "desglose", ambito, dimensiones=grupos, medida=intento.medida,
+            ordenes={d: intento.ordenes_dimensiones.get(d, intento.orden) for d in grupos}, direccion=direccion))
+    if serie:
+        etapas["serie"] = ("Evolución y serie comparable", ventas_marco_sql(
+            fuente, filtros, "serie", ambito, mensual=not diaria))
+    if margen and not (grupos and serie):
+        etapas["margen"] = ("Precio y brecha de margen", ventas_marco_sql(fuente, filtros, "margen", ambito))
+    if puente:
+        etapas["puente"] = None
+
+    def leer(clave, sesion):
+        if clave == "puente":
+            from .copilot_business_tools import descomponer_variacion
+            try:
+                with sesion.begin_nested():
+                    filas = ejecutar_etapa("Efectos de precio, volumen y mix", lambda: descomponer_variacion(
+                        sesion, empresa_id,
+                        (intento.fecha_inicio_comparacion, intento.fecha_fin_comparacion), (intento.fecha_inicio, intento.fecha_fin),
+                        puente, filtros.get(puente)))
+                return filas, None
+            except Exception as error:
+                registrar_error(logger, "copilot.marco.puente", error, nivel=logging.WARNING)
+                return [], "No se pudo calcular el puente."
+        etiqueta, sql = etapas[clave]
+        # Savepoint: si un bloque opcional falla, no invalida otros bloques.
+        with sesion.begin_nested() as sp:
+            filas, error = _sql_etapa(etiqueta, sesion, consulta_interna("copilot.marco." + clave, sql), empresa_id, parametros)
+            if error:
+                sp.rollback()
+            return filas or [], error
+
+    def leer_aislado(clave):
+        with Session(bind=db.get_bind(), autoflush=False) as sesion:
+            return leer(clave, sesion)
+
+    def indicadores(fila, stock=None):
+        actual = fila["ventas_eur"]
+        previo = fila["ventas_periodo_anterior"]
+        delta = float(centimos_marco(actual) - centimos_marco(previo)) if fila.get("comparacion_verificada") else None
+        tarjeta = {"ventas_eur": actual, "variacion_ventas_eur": delta,
+                   "variacion_ventas_pct": delta * 100 / previo if delta is not None and previo > 0 else None,
+                   "margen_eur": fila["margen_eur"],
+                   "margen_pct": fila["margen_eur"] * 100 / actual if actual and actual > 0 else None,
+                   "mgd_eur": fila["mgd_eur"], "mgd_pct": fila["mgd_eur"] * 100 / actual if actual and actual > 0 else None}
+        if stock is not None:
+            tarjeta.update({k: stock.get(k) for k in ("inventario_eur", "dias_cobertura")})
+        tarjeta.update({k: fila[k] for k in ("ventas_unidades", "clientes_activos") if actual is not None})
+        # Drivers can return Decimal or double: canonicalize for the marker.
+        return {k: float(v) if v is not None else None for k, v in tarjeta.items()}
+
+    def marcador_tarjetas(tarjeta):
+        payload = {"data": tarjeta, "formato": "eur", "tipo": "marco"}
+        return _signed_visual_marker("metrics", base64.b64encode(json.dumps(payload, allow_nan=False).encode()).decode())
+
+    def titular(fila):
+        valores = indicadores(fila)
+        if valores["ventas_eur"] is None:
+            return "No encontré registros para los filtros del tramo solicitado. No se ha interpretado como cero."
+        euros = f"{valores['ventas_eur']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        base = f"**{euros} € en ventas**"
+        if intento.medida not in {"ventas_eur", "resumen_financiero"}:
+            etiqueta, unidad = METRICAS[intento.medida]
+            base = f"**{etiqueta}: {valor_visible(valores['margen_eur' if intento.medida == 'beneficio_eur' else intento.medida], unidad)}** · {valor_visible(valores['ventas_eur'], 'eur')} en ventas"
+        delta = valores["variacion_ventas_eur"]
+        if delta is not None:
+            base += f" · {valor_visible(delta, 'eur')} ({valor_visible(valores['variacion_ventas_pct'], 'porcentaje')}) frente al tramo comparable."
+        else:
+            base += " · sin base observada comparable en ambos tramos para calcular la variación."
+        if en_curso:
+            base += " Período en curso."
+        return base
+
+    def temprano(filas):
+        if filas and canal.get():
+            emitir("interpretation", texto=titular(filas[0]).replace("**", ""))
+            marcador_tarjetas(indicadores(filas[0]))
+
+    # Prioridad al titular: un ranking grande no compite con su primera lectura.
+    # Los detalles independientes sí se lanzan en paralelo después de emitir las tarjetas.
+    resumen, error = leer("resumen", db)
+    if error or not resumen:
+        marcar_ruta("error")
+        return "No pude calcular el resumen de ventas. No he interpretado la ausencia como cero."
+    resumen[0]["comparacion_verificada"] = cobertura_marco_equivalente(resumen[0], actual, previo)
+    temprano(resumen)
+    if db.get_bind().dialect.name == "postgresql":
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            tareas = {k: pool.submit(copy_context().run, leer_aislado, k) for k in etapas if k != "resumen"}
+            otros = {k: f.result() for k, f in tareas.items()}
+    else:
+        otros = {k: leer(k, db) for k in etapas if k != "resumen"}
+    revision_final = revision_ventas(db, empresa_id)
+    if revision_inicial != revision_final:
+        marcar_ruta("error")
+        emitir("evidence_check", estado="sustituido", texto="Los datos de ventas cambiaron durante la consulta.")
+        return "Los datos de ventas cambiaron durante la consulta. Vuelve a pedir el análisis antes de exportarlo."
+    fila = resumen[0]
+    stock_filas, stock_error = otros.get("stock", ([], None))
+    stock = stock_filas[0] if stock_filas else {}
+    if stock.get("tasa_diaria") and not stock["sin_cobertura"] and str(stock["fecha_stock"]) == hoy.isoformat():
+        stock["dias_cobertura"] = float(stock["stock_unidades"] / stock["tasa_diaria"])
+    arbol, error_arbol = construir_arbol_marco(otros["arbol"][0], fila, comparable=fila["comparacion_verificada"])
+    if otros["arbol"][1]:
+        error_arbol = "Error al calcular el árbol; no se publica un desglose parcial."
+
+    tarjetas = indicadores(fila, stock)
+    dias_a, dias_p = fila["dias_actuales"], fila["dias_anteriores"]
+    cobertura = (f"**Tramo:** {actual[0]:%d/%m/%Y}–{actual[1]:%d/%m/%Y} ({dias_a}/{(actual[1]-actual[0]).days+1} días con registros). "
+                 f"**Comparable:** {previo[0]:%d/%m/%Y}–{previo[1]:%d/%m/%Y} ({dias_p}/{(previo[1]-previo[0]).days+1}).")
+    avisos = []
+    if dias_a != dias_p:
+        avisos.append("Distinto número de días con ventas; eso no certifica que las cargas estén completas.")
+    if fila["sin_cliente"]:
+        avisos.append(f"Ventas sin cliente identificado: {valor_visible(float(fila['ventas_sin_cliente'] or 0), 'eur')}. Se incluyen en los totales.")
+    avisos.append("Los desgloses usan la asignación actual de productos (sección, familia, marca y PM).")
+    if stock.get("fecha_stock"):
+        fecha_stock = date.fromisoformat(str(stock["fecha_stock"])[:10])
+        avisos.append(f"Stock a fecha {fecha_stock:%d/%m/%Y}, independiente del período de ventas."
+                      + (" Carga de stock con más de dos días." if (hoy - fecha_stock).days > 2 else ""))
+    else:
+        avisos.append("Stock no disponible para este ámbito." if not stock_error else "No se pudo consultar la última carga de stock.")
+    if en_curso and intento.periodo == "mes_actual" and dias_a < 7:
+        avisos.append("Por el poco recorrido del mes, también puedes pedir «Últimos 30 días».")
+    if error_arbol:
+        avisos.append(error_arbol)
+    if ambito == "sku":
+        if fila["ventas_unidades"] and fila["ventas_unidades"] > 0:
+            fila["precio_medio_actual"] = float(fila["ventas_eur"]) / float(fila["ventas_unidades"])
+        if fila["unidades_periodo_anterior"] and fila["unidades_periodo_anterior"] > 0:
+            fila["precio_medio_previo"] = float(fila["ventas_periodo_anterior"]) / float(fila["unidades_periodo_anterior"])
+    def tramo(fechas):
+        return {"inicio": fechas[0], "fin": fechas[1]}
+
+    datos_stock = {k: stock.get(k) for k in ("inventario_eur", "stock_unidades", "dias_cobertura", "fecha_stock")}
+    extras = {}
+    filas_extra, fallo_extra = otros.get("extras", ([], None))
+    if fallo_extra:
+        avisos.append("No se pudieron consultar los detalles adicionales.")
+    if ambito in {"empresa", "seccion", "marca"}:
+        for clase, clave in (("sku", "top_productos"), ("cliente", "clientes_comparativa")):
+            if seleccion := [{"entidad": r["entidad"], "puesto": r["puesto"],
+                               "ventas_eur": r["ahora"], "ventas_periodo_anterior": r["antes"] if dias_p else None}
+                              for r in filas_extra if r["tipo"] == clase]:
+                extras[clave] = seleccion
+    elif ambito == "comercial_factura" and fila["comparacion_verificada"]:
+        extras["marco_clientes_perdidos"] = [{"entidad": r["entidad"], "ventas_periodo_anterior": r["antes"]} for r in filas_extra]
+    elif ambito == "sku":
+        extras["tendencia"] = [{"fecha": r["dia"], "ventas_eur": r["ventas_eur"], "ventas_unidades": r["ventas_unidades"]}
+                              for r in filas_extra]
+    posiciones, fallo_posicion = otros.get("posicion", ([], None))
+    if posiciones:
+        extras["marco_posicion"] = posiciones
+    if fallo_posicion:
+        avisos.append("No se pudo calcular la posición en el ranking.")
+    desglose, fallo_desglose = otros.get("desglose", ([], None))
+    medidas = intento.metricas_solicitadas or (intento.medida,)
+    comparable = fila["comparacion_verificada"]
+    def clave_desglose(medida, dimension):
+        return dimension if len(medidas) == 1 else f"{medida}_{dimension}"
+
+    for medida in medidas:
+        for dimension in grupos:
+            filas_dimension = [r for r in desglose if r["tipo"] == dimension]
+            filas_publicas = list(proyeccion_comparativa_marco(filas_dimension, medida, comparable)) if comparable or not direccion else []
+            clave = clave_desglose(medida, dimension)
+            if direccion:
+                for sentido, signo in (("caidas", -1), ("subidas", 1)):
+                    if direccion in (sentido, "ambas"):
+                        extras[f"{sentido}_{clave}"] = [publica for raw, publica in zip(filas_dimension, filas_publicas)
+                            if signo * (float(raw["venta_actual"] or 0) - float(raw["venta_previo"] or 0)) > 0]
+            else:
+                extras[clave] = filas_publicas
+            if medida == "ventas_eur" and dimension == "cliente" and filas_publicas:
+                sum_a = sum(r["periodo_actual"] or 0 for r in filas_publicas)
+                sum_p = sum(r["periodo_anterior"] or 0 for r in filas_publicas)
+                base_a, base_p = fila["ventas_eur"], fila["ventas_periodo_anterior"]
+                ventas_cartera = sum(float(r["venta_actual"] or 0) for r in filas_dimension)
+                extras["marco_cartera"] = [{"clientes": len(filas_publicas),
+                    "ventas_periodo_actual": sum_a, "ventas_periodo_anterior": sum_p if comparable else None,
+                    "peso_actual_pct": sum_a * 100 / float(base_a) if base_a and base_a > 0 else None,
+                    "peso_previo_pct": sum_p * 100 / float(base_p) if comparable and base_p and base_p > 0 else None,
+                    "mgd_pct": sum(float(r["mgd_actual"] or 0) for r in filas_dimension) * 100 / ventas_cartera if ventas_cartera > 0 else None}]
+    if fallo_desglose:
+        avisos.append("No se pudo calcular el ranking o desglose solicitado; no se ha sustituido por otro.")
+    if comparable and any(r["venta_previo"] is None or r["venta_previo"] <= 0 for r in desglose):
+        avisos.append("Con base no positiva o sin una venta previa observada, la variación porcentual de esa fila es N/D.")
+    filas_serie, fallo_serie = otros.get("serie", ([], None))
+    grafico_serie = None
+    if filas_serie:
+        # Emparejamiento ordinal por día o mes desde el inicio de ambos tramos.
+        # No se interpolan ausencias ni se confunde un día sin fila con cero.
+        def indice(fecha, inicio):
+            fecha = date.fromisoformat(str(fecha) + ("-01" if len(str(fecha)) == 7 else ""))
+            return (fecha - inicio).days if diaria else (fecha.year - inicio.year) * 12 + fecha.month - inicio.month
+        medida = medidas[0]
+        _, unidad = METRICAS[medida]
+        puntos = {}
+        for r, punto in zip(filas_serie, proyeccion_comparativa_marco(filas_serie, medida, bool(dias_p))):
+            lado = "actual" if r["actual"] else "previo"
+            k = indice(r["entidad"], actual[0] if r["actual"] else previo[0])
+            p = puntos.setdefault(k, {"actual": None, "previo": None, "dia_actual": None, "dia_previo": None})
+            p[lado] = punto["periodo_actual" if r["actual"] else "periodo_anterior"]
+            p["dia_" + lado] = r["entidad"]
+        filas_grafico = [
+            {"etiqueta": x["dia_actual"] or f"Prev. {x['dia_previo']}", "actual": x["actual"], "previo": x["previo"]}
+            for _, x in sorted(puntos.items())
+        ]
+        extras[clave_desglose(medida, "tendencia" if diaria else "mes")] = [
+            {"fecha": row["etiqueta"], "periodo_actual": row["actual"], "periodo_anterior": row["previo"],
+             "variacion_absoluta": float(centimos_marco(row["actual"] - row["previo"]))
+             if comparable and row["actual"] is not None and row["previo"] is not None else None}
+            for row in filas_grafico
+        ]
+        grafico_serie = {"type": "line", "title": f"{METRICAS[medida][0]} · evolución comparada",
+                         "xKey": "etiqueta", "format": unidad, "data": filas_grafico,
+                         "series": [{"key": "actual", "label": "Tramo actual", "color": "#0071e3"},
+                                    {"key": "previo", "label": "Tramo comparable", "color": "#94a3b8"}]}
+    if fallo_serie:
+        avisos.append("No se pudo calcular la serie comparada.")
+    filas_margen, fallo_margen = otros.get("margen", ([], None))
+    if diagnostico := margen_marco(filas_margen, comparable):
+        extras["marco_margen"] = diagnostico
+        avisos.append("El efecto precio usa solo SKU con volumen positivo en ambos tramos. La brecha MG−MGD indica impacto logístico indirecto; no equivale a facturas de transporte.")
+    if fallo_margen:
+        avisos.append("No se pudo calcular el detalle de precio y brecha MG−MGD.")
+    filas_puente, fallo_puente = otros.get("puente", ([], None))
+    if filas_puente and comparable:
+        # No persistir nested data que no se muestra en el informe exportable.
+        extras["puente"] = [{k: v for k, v in r.items() if k != "clientes_impulsores"} for r in filas_puente[:50]]
+    elif fallo_puente:
+        avisos.append(fallo_puente)
+    estados = {"marco_caidas": error_arbol, "marco_subidas": error_arbol} if error_arbol else {}
+    if not stock.get("fecha_stock"):
+        estados["marco_stock"] = ("Error de cálculo del stock" if stock_error
+                                  else "No disponible: no hay una carga fechada para este ámbito.")
+    if fallo_desglose:
+        estados.update({clave_desglose(m, d): "Error de cálculo del desglose" for m in medidas for d in grupos})
+    if fallo_serie:
+        estados.update({clave_desglose(m, "tendencia" if diaria else "mes"): "Error de cálculo de la serie" for m in medidas})
+    informe = {"medida": intento.medida, "periodo_actual": tramo(actual), "periodo_anterior": tramo(previo),
+               "ultimo_dato": fila["fecha_maxima_actual"], "aviso": " ".join(avisos), "filtros": filtros,
+               "resultados": {"resumen": [{**tarjetas, "ventas_periodo_anterior": fila["ventas_periodo_anterior"],
+                                          "margen_periodo_anterior": fila["margen_periodo_anterior"],
+                                          "mgd_periodo_anterior": fila["mgd_periodo_anterior"],
+                                          "precio_medio_b_eur": fila.get("precio_medio_actual"),
+                                          "precio_medio_a_eur": fila.get("precio_medio_previo"),
+                                          "dias_actuales": dias_a, "dias_anteriores": dias_p,
+                                          "comparacion_verificada": comparable}],
+                              **arbol, **extras, "marco_stock": [datos_stock]},
+               "estados": estados}
+    markers = [marcador_tarjetas(tarjetas)]
+    lectura = []
+    if arbol:
+        variaciones = arbol["marco_caidas"] + arbol["marco_subidas"]
+        if variaciones and not grafico_serie:
+            markers.append(build_chart_marker({"type": "bar", "title": f"Variación · {DIMENSIONES[MARCO_RELACIONES[ambito][0]]}",
+                "xKey": "entidad", "format": "eur",
+                "series": [{"key": "caida", "label": "Caídas", "color": "#ef4444"},
+                           {"key": "subida", "label": "Subidas", "color": "#22c55e"}],
+                "data": [{"entidad": r["entidad"], "caida": min(0, r["variacion_eur"]),
+                          "subida": max(0, r["variacion_eur"])} for r in variaciones]}))
+        c = arbol["marco_cuadre"][0]
+        def eur(x):
+            return valor_visible(x, "eur")
+        def nombre(r):
+            return re.sub(r"([\\`*_{}<>\[\]#|])", r"\\\1", str(r["entidad"])).replace("\n", " ").replace("\r", " ")
+        def principales(filas):
+            return " · ".join(f"{nombre(r)}: {eur(r['variacion_eur'])}" for r in filas)
+        principal = next(iter(arbol["marco_contribuyentes"]), None)
+        lectura = [
+            f"**Dónde caemos:** {principales(arbol['marco_caidas'])}." if arbol["marco_caidas"] else "**Dónde caemos:** sin caídas que alcancen el umbral.",
+            f"**Quién lo explica:** en {nombre({'entidad': principal['nodo_padre']})}, {nombre(principal)} aporta "
+            f"{eur(principal['variacion_eur'])}. El detalle está en la tabla." if principal else "",
+            f"**Dónde mejoramos:** {principales(arbol['marco_subidas'])}." if arbol["marco_subidas"] else "**Dónde mejoramos:** sin subidas que alcancen el umbral.",
+            f"**Cuadre:** {eur(c['caidas_eur'])} + {eur(c['subidas_eur'])}"
+            + (f" + {eur(c['resto_eur'])} del resto" if c["resto_eur"] else "")
+            + f" = **{eur(c['variacion_eur'])}**.",
+        ]
+    if grafico_serie:
+        markers.append(build_chart_marker(grafico_serie))
+    return "\n\n".join(filter(None, (titular(fila), cobertura, *lectura, " ".join(avisos),
+                                      *markers, build_report_artifact_marker(informe), build_followups_marker(intento))))
+
+
+def _marco_stock(db, empresa_id, intento, filtros, *, solo_total=False):
+    from datetime import timedelta
+    from .analitica_ventas import centimos_marco
+    from .business_rules import resolve_detector_threshold
+    from .copilot_evidence import valor_visible
+    from .copilot_orchestrator import _fecha_hoy, _periodo_interanual_equivalente
+    from .shared_sales import filtros_marco, origen_ventas, stock_diagnostico_sql
+
+    marcar_ruta("dossier")
+    if canal.get():
+        emitir("interpretation", texto="Stock · Comprobando la última carga fechada y su comparación")
+    hoy = _fecha_hoy()
+    corte = "SELECT MAX(h.fecha_inventario) fecha FROM inventario_historico h JOIN productos p ON p.id=h.producto_id WHERE p.empresa_id=:empresa_id AND h.fecha_inventario<=:hoy"
+    solicitado = intento.fecha_fin or hoy
+    filas, fallo = _sql_etapa("Fecha de stock", db, consulta_interna("copilot.marco.corte_stock", corte),
+                             empresa_id, {"hoy": min(hoy, solicitado)})
+    if fallo or not filas or not filas[0]["fecha"]:
+        return "No hay una carga fechada de stock para el tramo solicitado. No se interpreta como cero."
+    fin = date.fromisoformat(str(filas[0]["fecha"])[:10])
+    inicio = fin - timedelta(days=29)
+    anterior = fin - timedelta(days=30)
+    ps, pe = _periodo_interanual_equivalente(inicio, fin)
+    _, parametros = filtros_marco(filtros)
+    def umbral(clave, defecto):
+        try:
+            with db.begin_nested():
+                valor = resolve_detector_threshold(db, empresa_id, clave, default=defecto, on_date=fin).value
+                return valor if isinstance(valor, (int, float)) and math.isfinite(valor) and valor >= 0 else defecto
+        except Exception as error:
+            registrar_error(logger, "copilot.marco.umbral_stock", error, nivel=logging.WARNING)
+            return defecto
+    parametros.update(cs=inicio, ce=fin, ps=ps, pe=pe, fecha_previa=anterior,
+                      umbral_sobrestock=umbral("copilot_marco_dias_sobrestock", 40),
+                      umbral_rotura=umbral("copilot_marco_dias_rotura", 5))
+    fuente = origen_ventas(db)
+    filas, fallo = _sql_etapa("Stock, cobertura y ventas de los SKU", db, consulta_interna(
+        "copilot.marco.inventario", stock_diagnostico_sql(fuente, filtros)), empresa_id, parametros)
+    if fallo or not filas or filas[0]["total_actual"] is None:
+        return "No pude verificar el stock para el ámbito solicitado."
+    resumen = filas[0]
+    inv = float(centimos_marco(resumen["total_actual"]))
+    comparable = resumen["total_previo"] is not None
+    delta = float(centimos_marco(inv) - centimos_marco(resumen["total_previo"])) if comparable else None
+    cobertura = float(resumen["stock_con_demanda"] / resumen["demanda_diaria"]) if resumen["demanda_diaria"] else None
+    valores = {"inventario_eur": inv, "variacion_stock_eur": delta, "dias_cobertura": cobertura,
+               "eur_sobrestock": float(centimos_marco(resumen["eur_sobrestock"])), "sku_rotura": resumen["sku_rotura"]}
+    def eur(x):
+        return valor_visible(x, "eur")
+    if solo_total:
+        clave = intento.medida if intento.medida in {"inventario_eur", "inventario_unidades"} else "inventario_eur"
+        valor = inv if clave == "inventario_eur" else resumen["total_unidades"]
+        return f"**Stock a {fin:%d/%m/%Y}: {valor_visible(float(valor), METRICAS[clave][1])}**\n\n" + guardar_resultado_simple(
+            intento, [{clave: float(valor)}], block="total")
+    bloques = {"marco_sobrestock": [], "marco_rotura": []}
+    for r in filas:
+        if not r["tipo"]:
+            continue
+        va, vp = (float(centimos_marco(r[k])) if r[k] is not None else None for k in ("va", "vp"))
+        cambio = float(centimos_marco(va) - centimos_marco(vp)) if va is not None and vp is not None else None
+        bloques["marco_" + r["tipo"]].append({"sku": r["sku"], "nombre": r["nombre"], "seccion": r["seccion"],
+            "marca": r["marca"], "inventario_eur": r["inv_actual"], "stock_unidades": r["inventario_unidades"],
+            "dias_cobertura": r["dias_cobertura"], "ventas_periodo_actual": va, "ventas_periodo_anterior": vp,
+            "variacion_eur": cambio, "variacion_pct": cambio * 100 / vp if cambio is not None and vp and vp > 0 else None})
+    titular = f"**{eur(inv)} de stock a {fin:%d/%m/%Y}.** "
+    titular += (f"Cambio de {eur(delta)} frente a la carga del {anterior:%d/%m/%Y}." if comparable
+                else f"No hay una carga comparable el {anterior:%d/%m/%Y}; no se calcula el cambio.")
+    aviso = f"Cobertura calculada con unidades de stock ÷ venta media diaria de {inicio:%d/%m/%Y} a {fin:%d/%m/%Y}. Variación de ventas frente a {ps:%d/%m/%Y}–{pe:%d/%m/%Y}."
+    if (hoy - fin).days > 2:
+        aviso += " La última carga consultada tiene más de dos días."
+    if comparable and resumen["sku_actual"] != resumen["sku_previo"]:
+        aviso += " Las cargas contienen distinto número de SKU; revisa la cobertura antes de atribuir el cambio."
+    if not resumen["evidencia_previa"]:
+        aviso += " No hay ventas observadas en el tramo interanual."
+    if intento.agrupacion:
+        parametros["limite_stock"] = max(1, min(50, intento.limite or 20))
+        detalle, fallo = _sql_etapa("Desglose de stock", db, consulta_interna(
+            "copilot.marco.inventario", stock_diagnostico_sql(fuente, filtros, intento.agrupacion)), empresa_id, parametros)
+        if fallo:
+            aviso += " No se pudo calcular el desglose solicitado."
+        else:
+            bloques["inventario_eur_" + intento.agrupacion] = detalle
+    informe = {"medida": "inventario_eur", "periodo_actual": {"inicio": fin, "fin": fin},
+               "periodo_anterior": {"inicio": anterior, "fin": anterior}, "ultimo_dato": fin,
+               "aviso": aviso, "filtros": filtros, "resultados": {"resumen": [{**valores,
+                   "inventario_previo_eur": resumen["total_previo"], "sku_actual": resumen["sku_actual"],
+                   "sku_previo": resumen["sku_previo"]}], **bloques},
+               "ventanas_bloques": {k: ({"inicio": inicio, "fin": fin}, {"inicio": ps, "fin": pe})
+                                    for k in ("marco_sobrestock", "marco_rotura")}}
+    payload = {"data": valores, "formato": "eur", "tipo": "marco"}
+    emitir("interpretation", texto=titular.replace("**", ""))
+    tarjetas = _signed_visual_marker("metrics", base64.b64encode(json.dumps(payload, allow_nan=False).encode()).decode())
+    grafico = build_chart_marker({"type": "bar", "title": "SKU con mayor importe de sobrestock",
+        "xKey": "sku", "format": "eur", "data": [{"sku": r["sku"], "valor": r["inventario_eur"]} for r in bloques["marco_sobrestock"]],
+        "series": [{"key": "valor", "label": "Valor del stock", "color": "#ef4444"}]}) if bloques["marco_sobrestock"] else ""
+    lectura = f"**Sobrestock:** {eur(valores['eur_sobrestock'])}. **Riesgo de rotura:** {valores['sku_rotura']} SKU."
+    return "\n\n".join(filter(None, (titular, lectura, aviso, tarjetas, grafico, build_report_artifact_marker(informe))))
+
+
 def process_copilot_chat(
     db: Session,
     history: list,
@@ -959,6 +1433,12 @@ def process_copilot_chat(
         return model_preference
 
     if _intento_forzado is None and not (_plan_repetir or _plan_confirmado) and es_resumen_fiscal(user_message):
+        if marco_ventas_activo():
+            from .copilot_orchestrator import IntentoSemantico
+            periodo, desde, hasta = resolver_periodo("este año fiscal")
+            _intento_forzado = IntentoSemantico("ventas", "ventas_eur", periodo, desde, hasta,
+                                                parametros={"fecha_inicio": desde, "fecha_fin": hasta})
+    if not marco_ventas_activo() and _intento_forzado is None and not (_plan_repetir or _plan_confirmado) and es_resumen_fiscal(user_message):
         perfil_resuelto(ruta="gerencial")
         marcar_ruta("dossier")
         _, inicio, fin = resolver_periodo("este año fiscal")
@@ -977,6 +1457,62 @@ def process_copilot_chat(
         emitir("clarification", **resultado)
         marcar_ruta("orientacion")
         return resultado["texto"]
+
+    # Resolución exacta por nombre en preguntas gerenciales (sin SQL del modelo).
+    if marco_ventas_activo() and not (_intento_forzado or _plan_repetir or _plan_confirmado):
+        from .copilot_orchestrator import detectar_filtros, normalizar_texto
+        sin_tildes = normalizar_texto(user_message)
+        if re.search(r"\bcuanto tardan los envios\b", sin_tildes):
+            marcar_ruta("orientacion")
+            return "No tenemos datos de plazos de entrega ni de envíos. La brecha entre margen bruto y de destino es un indicador de coste, no de días de entrega."
+        seguimiento = re.match(r"[¿ ]*y en\s+([^?]+?)\s+qu[eé] (?:productos|sku) (?:caen|suben)\b", user_message, re.I)
+        previo = restaurar_intento(contexto_intencion) if seguimiento else None
+        if seguimiento and previo and previo.fecha_inicio and previo.fecha_fin and previo.tipo == "ventas":
+            from .shared_sales import buscar_ambito_marco
+            candidatos = [r for r in buscar_ambito_marco(db, empresa_id, seguimiento.group(1).strip())
+                          if not r["aproximada"] and r["campo"] in {"familia", "seccion", "marca"}]
+            if len(candidatos) == 1:
+                c = candidatos[0]
+                _intento_forzado = replace(previo, agrupacion="sku", dimensiones=(), plan_respuesta="subidas_caidas",
+                                           plan_direccion="caidas" if "caen" in sin_tildes else "subidas",
+                                           parametros={**previo.parametros, c["campo"]: c["valor"]})
+            else:
+                marcar_ruta("orientacion")
+                return "No hay una coincidencia única para el ámbito del seguimiento. Indica si es sección, familia o marca."
+        etiqueta = re.match(r"[¿ ]*(?:dime\s+)?(?:c[oó]mo (?:va|est[aá]|se vende)|qu[eé] (?:pasa con|le pasa a|tal))\s+", user_message, re.I)
+        menor_compra = re.match(r"^\s*(.+?)\s+nos compra menos\b", user_message, re.I)
+        nombre_libre = etiqueta or menor_compra
+        if nombre_libre:
+            # Mantener tildes del catálogo al extraer el candidato del texto original.
+            literal = user_message[etiqueta.end():].split("?", 1)[0].strip(" ?.\t") if etiqueta else menor_compra.group(1).strip()
+            literal = re.split(r"\s+(?:este\s+(?:mes|trimestre|a[nñ]o)|mes en curso|en\s+el\s+a[nñ]o|(?:en los )?[uú]ltimos\s+\d+\s+d[ií]as|(?:de|en) (?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre))\b", literal, maxsplit=1, flags=re.I)[0].strip()
+            literal = re.sub(r"^(?:el|la|los|las)\s+", "", literal, flags=re.I)
+            if (not _intento_forzado and normalizar_texto(literal) not in {"empresa", "negocio", "todo", "ventas", "venta", "margen", "mg", "mgd", ""}
+                and not re.match(r"^(?:pm|product manager|comercial de factura)\b", literal, re.I)):
+                from .shared_sales import buscar_ambito_marco
+                from .copilot_orchestrator import IntentoSemantico
+                candidatos = buscar_ambito_marco(db, empresa_id, literal)
+                opciones = []
+                nombres = {"cliente_pk": "Cliente", "product_manager": "PM", "comercial_factura": "Comercial de factura",
+                           "sku": "Producto", "seccion": "Sección", "familia": "Familia", "marca": "Marca"}
+                for candidato in candidatos:
+                    c, valor = candidato["campo"], candidato["valor"]
+                    periodo, desde, hasta = resolver_periodo(user_message)
+                    if not periodo:
+                        periodo, desde, hasta = resolver_periodo("este año fiscal" if c in {"seccion", "marca", "familia"} else "ultimos 30 dias")
+                    propuesta = IntentoSemantico("ventas", "ventas_eur", periodo, desde, hasta,
+                                                 parametros={c: valor, "fecha_inicio": desde, "fecha_fin": hasta})
+                    opciones.append((f"{nombres[c]}: {candidato['etiqueta']}", serializar_intento(propuesta), propuesta))
+                if len(opciones) == 1 and not candidatos[0]["aproximada"]:
+                    _intento_forzado = opciones[0][2]
+                elif opciones:
+                    duda = Aclaracion("ambito")
+                    duda.candidatos = [(label, label) for label, _, _ in opciones[:5]]
+                    duda.repropuestas = [{"intento_nativo": datos} for _, datos, _ in opciones[:5]]
+                    return responder_aclaracion(duda)
+                elif not detectar_filtros(user_message):
+                    marcar_ruta("orientacion")
+                    return "No encuentro ese nombre en los datos de esta empresa. Indícame si es una marca, sección, PM, comercial, cliente o producto."
 
     intento, aclaracion = (_intento_forzado, None) if _intento_forzado else (
         (restaurar_intento(_plan_repetir), None) if _plan_repetir else analizar_intencion(history, contexto_intencion))
@@ -1078,6 +1614,48 @@ def process_copilot_chat(
             intento = replace(intento, parametros=parametros)
             if turno := medicion.get():
                 turno.contrato_plan = serializar_intento(intento)
+    from .copilot_orchestrator import normalizar_texto
+    from .shared_sales import AMBITOS_MARCO, DIMENSIONES_MARCO, FILTROS, MARCO_RELACIONES
+    filtros_marco_turno = {k: v for k, v in intento.parametros.items() if not k.startswith("fecha_")} if intento else {}
+    prioridad = ("sku", "cliente_pk", "nombre_cliente", "comercial_factura", "comercial_cliente",
+                 "product_manager", "familia", "marca", "seccion", "familia_marca", "tipo_cliente", "kd")
+    ambito_marco = next((clave for clave in prioridad if clave in filtros_marco_turno), "empresa")
+    frase = normalizar_texto(user_message)
+    activo_marco = marco_ventas_activo()
+    solo_total = bool(re.search(r"\b(?:solo (?:el total|la cifra)|sin (?:desglose|analisis))\b", frase))
+    if activo_marco and intento and intento.medida in {"inventario_eur", "inventario_unidades", "productos_sobrestock", "productos_alerta"}:
+        if set(filtros_marco_turno) <= set(FILTROS) and intento.agrupacion in (None, *FILTROS) and not intento.dimensiones:
+            perfil_resuelto(intento, ruta="gerencial")
+            return _marco_stock(db, empresa_id, intento, filtros_marco_turno, solo_total=solo_total)
+    grupos_solicitados = (intento.dimensiones or ((intento.agrupacion,) if intento.agrupacion else ())) if intento else ()
+    diaria = bool(re.search(r"\b(?:serie temporal|tendencia diaria|evolucion diaria|ventas diarias)\b", frase))
+    puente_solicitado = bool(re.search(r"\b(?:descompon\w*|precio.*volumen)\b", frase)) or bool(intento and intento.plan_respuesta == "puente")
+    dimension_puente = grupos_solicitados[0] if len(grupos_solicitados) == 1 and grupos_solicitados[0] in {"familia", "marca", "seccion"} else "familia"
+    puente = dimension_puente if puente_solicitado and set(filtros_marco_turno) <= {dimension_puente} and (
+        not grupos_solicitados or grupos_solicitados == (dimension_puente,)) else None
+    if (activo_marco and intento and intento.tipo in {"ventas", "rentabilidad"} and intento.medida in {
+        "ventas_eur", "ventas_unidades", "margen_eur", "margen_pct", "mgd_eur", "mgd_pct", "clientes_activos",
+        "beneficio_eur", "resumen_financiero"
+    } and intento.fecha_inicio and intento.fecha_fin
+        and set(grupos_solicitados) <= (set(DIMENSIONES_MARCO) | {"mes"})
+        and ambito_marco in MARCO_RELACIONES and set(filtros_marco_turno) <= set(AMBITOS_MARCO)
+        and (not puente_solicitado or puente)):
+        if not intento.plan_comparacion and re.search(r"\b(?:con|contra|frente a|respecto a|vs)\s+(?:el\s+)?mes (?:anterior|pasado)\b", frase):
+            intento = replace(intento, plan_comparacion="periodo_anterior")
+        if not (_plan_repetir or _plan_confirmado or intento.plan_comparacion not in {None, "ninguna"}) and not re.search(
+            r"\b(?:(?:con|contra|frente a|respecto a|vs)\s+(?:el\s+)?mes (?:anterior|pasado)|periodo anterior|comparacion fiscal|vs\s+fy)\b", frase
+        ) and intento.periodo != "comparacion_fiscal":
+            intento = replace(intento, comparacion=False, fecha_inicio_comparacion=None, fecha_fin_comparacion=None)
+        from .analitica_ventas import es_pregunta_gerencial
+        es_resumen = es_pregunta_gerencial(user_message) or "resumen" in frase.split()
+        perfil_resuelto(intento, ruta="gerencial" if es_resumen and not grupos_solicitados and not diaria and not solo_total else None)
+        direccion = intento.plan_direccion
+        if not direccion and grupos_solicitados:
+            bajas = bool(re.search(r"\b(?:caidas?|caen|cayeron|bajan)\b", frase))
+            altas = bool(re.search(r"\b(?:subidas?|suben|crecen)\b", frase))
+            direccion = "ambas" if bajas and altas else "caidas" if bajas else "subidas" if altas else None
+        return _marco_ventas(db, empresa_id, intento, filtros_marco_turno, ambito_marco,
+                             solo_total=solo_total, diaria=diaria, direccion=direccion, puente=puente)
     if _intento_forzado is None:
         _interpretacion(intento)
         if intento and intento.plan_respuesta and (turno := medicion.get()):

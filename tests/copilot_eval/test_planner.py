@@ -3,6 +3,7 @@ import json
 import os
 import re
 from contextlib import ExitStack, contextmanager
+from datetime import date
 from itertools import chain
 from pathlib import Path
 from statistics import median, quantiles
@@ -154,6 +155,25 @@ def comparar(estado, esperado):
     return not diff_contrato(estado, esperado)
 
 
+def esperado_del_marco(esperado):
+    """Oráculo del corte de la fixture y del interanual por defecto, sin usar el compilador."""
+    from app.shared_sales import marco_ventas_activo
+
+    if not marco_ventas_activo():
+        return esperado
+    inicio, fin = map(date.fromisoformat, esperado["fechas"])
+    # La fixture llega hasta HOY. Un FY que aún no ha concluido no se trata como cerrado.
+    fin = min(fin, HOY)
+
+    def un_anio_antes(fecha):
+        if fecha.month == 2 and fecha.day == 29:
+            return date(fecha.year - 1, 2, 28).isoformat()
+        return fecha.replace(year=fecha.year - 1).isoformat()
+
+    return {**esperado, "fechas": [inicio.isoformat(), fin.isoformat()],
+            "comparable": esperado["comparable"] or [un_anio_antes(inicio), un_anio_antes(fin)]}
+
+
 def clasificar(ejecuto, diff):
     if not ejecuto:
         return "aclaración/no implementado"
@@ -185,7 +205,8 @@ def medir_banco(habilitado, live, antes_del_turno=None, al_completar=None):
                 conciliadas, cifras = conciliar(texto, evidencia_de_presentacion(resultados))
                 contrato_firmado = (artefacto.get("repetir") or {}).get("plan_compilado")
                 ejecuto = bool(artefacto and ruta not in {"error", "orientacion"})
-                diferencias = diff_contrato((contrato_firmado or contrato) if ejecuto else None, esperado)
+                diferencias = diff_contrato(
+                    (contrato_firmado or contrato) if ejecuto else None, esperado_del_marco(esperado))
                 datos.append({"id": caso["id"], "turno": numero, "ruta": ruta, "resuelto": ejecuto,
                               "exacto": ejecuto and not diferencias, "diff": diferencias,
                               "estado": clasificar(ejecuto, diferencias) if ruta != "error" else None,
@@ -305,7 +326,7 @@ def test_ruta_rapida_reintento_y_actualizacion_sin_llamar_al_modelo():
         assert "x-catalogos-privados" not in kw["tools"][0]["parameters"]
         assert datos["error_validacion"] == ["contrato:extra_forbidden"]
         bruto = servicio.extract_signed_report_artifact(r["reply"])
-        assert comparar(bruto["repetir"]["plan_compilado"], esperado)
+        assert comparar(bruto["repetir"]["plan_compilado"], esperado_del_marco(esperado))
         post(cliente, "Actualizar", r["chat_id"], refresh_message_id=r["message_id"])
         assert len(proveedor.llamadas) == 2
 
@@ -329,8 +350,10 @@ def test_confirmar_catalogo_evento_sse_con_dedupe():
         rc = post(cliente, opcion["pregunta"], r["chat_id"], aclaracion_message_id=r["message_id"], aclaracion_indice=opcion["indice"])
         assert len(proveedor.llamadas) == 1
         with factory() as s:
-            assert comparar(json.loads(s.get(models.CopilotChat, rc["chat_id"]).contexto_analitico), esperado)
-            filas = servicio.extract_signed_report_artifact(rc["reply"])["resultados"]["datos"]
+            e = esperado_del_marco(esperado)
+            assert comparar(json.loads(s.get(models.CopilotChat, rc["chat_id"]).contexto_analitico), e)
+            bloques = servicio.extract_signed_report_artifact(rc["reply"])["resultados"]
+            filas = bloques["resumen"] if "resumen" in bloques else bloques["datos"]
             fuente = s.scalar(select(func.sum(models.VentaHistorica.ingreso_total))
                               .join(models.Producto, models.VentaHistorica.producto_id == models.Producto.id)
                               .where(models.Producto.empresa_id == 7, models.Producto.marca == "Atlas",
@@ -349,11 +372,15 @@ def test_seguimiento_planificado_emite_diff_y_conserva_filtros():
         p.update(modo="seguimiento", agrupaciones=None, metricas=None, filtros=None, comparacion=None, tipo_respuesta=None)
         proveedor.propuestas[pregunta] = p
         texto = post(cliente, pregunta, r["chat_id"], endpoint="/chat/stream")
-        assert "event: intent_diff" in texto and '"cambiados": ["periodo"]' in texto
+        assert "event: intent_diff" in texto
+        cambios = re.search(r'"cambiados": (\[[^\]]*\])', texto)
+        assert cambios
+        comparacion_implicita = esperado_del_marco(esperado)["comparable"] != esperado["comparable"]
+        assert set(json.loads(cambios[1])) == ({"periodo", "comparacion"} if comparacion_implicita else {"periodo"})
         metadatos = proveedor.llamadas[-1][1]["contrato_previo"]
         assert "Atlas" not in str(metadatos) and metadatos["filtros_presentes"] == ["marca"]
         with factory() as s:
-            assert comparar(json.loads(s.get(models.CopilotChat, r["chat_id"]).contexto_analitico), esperado)
+            assert comparar(json.loads(s.get(models.CopilotChat, r["chat_id"]).contexto_analitico), esperado_del_marco(esperado))
 
 
 def test_no_implementado_y_proveedor_invalido_no_ejecutan_sql():
@@ -437,6 +464,8 @@ def test_s5_catalogo_nativo_exacto_errata_y_valor_no_relacionado():
 
 
 def test_s1_resumen_de_kpi_sin_narrador_o_tras_timeout(monkeypatch):
+    from app.shared_sales import marco_ventas_activo
+
     with entorno(habilitado=False) as (c, factory, modelos, servicio, proveedor):
         pregunta = "Ventas de noviembre de 2026"
         for motivo in ("no_disponible", "fallo_proveedor"):
@@ -451,7 +480,8 @@ def test_s1_resumen_de_kpi_sin_narrador_o_tras_timeout(monkeypatch):
             assert "OpenAI" not in r["reply"] and "Detalle confidencial" not in r["reply"]
             with factory() as s:
                 turno = s.query(modelos.CopilotTurn).filter_by(respuesta_id=r["message_id"]).one()
-                assert json.loads(turno.opciones)["respaldo_narracion"] == motivo
+                assert json.loads(turno.opciones)["respaldo_narracion"] == (
+                    "marco_determinista" if marco_ventas_activo() else motivo)
         assert not proveedor.llamadas
 
 

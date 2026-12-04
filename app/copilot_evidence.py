@@ -14,6 +14,7 @@ METRICAS = {
     "resumen_financiero": ("Ventas, margen bruto y MGD", "varias"),
     "inventario_eur": ("Valor de inventario", "eur"), "inventario_unidades": ("Stock", "unidades"),
     "matriz_productos": ("Matriz ABCXYZ", "varias"), "productos_alerta": ("Alertas de stock", "varias"),
+    "clientes_activos": ("Clientes activos", "unidades"), "beneficio_eur": ("Beneficio", "eur"),
     "productos_sobrestock": ("Exceso de stock", "varias"), "senales": ("Señales verificadas", "varias"),
 }
 DIMENSIONES = {
@@ -26,6 +27,14 @@ DIMENSIONES = {
     "top_caidas_sku": "Productos con mayor caída", "estado_bloques": "Estado de los bloques",
     "fiscal_clientes": "Top 10 clientes", "fiscal_secciones": "Top 10 secciones",
     "fiscal_abc": "Distribución ABC fiscal", "fiscal_alertas": "Mayores caídas por cliente",
+    "marco_caidas": "Dónde caemos", "marco_subidas": "Dónde mejoramos",
+    "marco_contribuyentes": "Quién lo explica", "marco_cuadre": "Cuadre de la variación",
+    "marco_stock": "Último stock fechado",
+    "marco_clientes_perdidos": "Clientes sin ventas positivas en el tramo actual",
+    "marco_posicion": "Posición en el ranking",
+    "marco_sobrestock": "SKU con sobrestock", "marco_rotura": "SKU en riesgo de rotura",
+    "marco_margen": "Precio y brecha MG−MGD",
+    "marco_cartera": "Peso y MGD de los clientes del ranking actual",
 }
 FILTROS = {
     "sku": "Código de producto", "nombre_producto": "Producto", "familia": "Familia", "marca": "Marca",
@@ -42,6 +51,7 @@ TEXTOS = {
     "seccion": "Sección", "cliente": "Cliente", "cuadrante": "Cuadrante", "abc": "ABC", "xyz": "XYZ",
     "matriz_abc": "ABCXYZ", "tipo_accion": "Acción", "fecha": "Fecha", "periodo_inicio": "Desde", "periodo_fin": "Hasta",
     "detector": "Detector", "agente": "Agente", "estado": "Estado", "Bloque": "Bloque", "Estado": "Estado",
+    "nodo_padre": "Segmento explicado", "fecha_stock": "Fecha de stock",
 }
 NUMEROS = {
     **{key: pair for key, pair in METRICAS.items() if pair[1] != "varias"},
@@ -65,6 +75,18 @@ NUMEROS = {
     "efecto_precio_eur": ("Efecto precio", "eur"), "precio_medio_a_eur": ("Precio medio comparado", "eur"),
     "precio_medio_b_eur": ("Precio medio actual", "eur"), "variacion_observada": ("Variación observada", "eur"),
     "variacion_eur": ("Variación", "eur"),
+    "aporte_pct": ("% que explica del padre", "porcentaje"),
+    "dias_actuales": ("Días con ventas actuales", "dias"), "dias_anteriores": ("Días con ventas comparados", "dias"),
+    "caidas_eur": ("Caídas destacadas", "eur"), "subidas_eur": ("Subidas destacadas", "eur"),
+    "resto_eur": ("Resto", "eur"),
+    "puesto": ("Posición", "unidades"), "segmentos": ("Segmentos del ranking", "unidades"),
+    "variacion_stock_eur": ("Variación de stock", "eur"), "eur_sobrestock": ("Valor en sobrestock", "eur"),
+    "inventario_previo_eur": ("Stock a la fecha comparable", "eur"), "sku_rotura": ("SKU en riesgo", "unidades"),
+    "sku_actual": ("SKU en la carga actual", "unidades"), "sku_previo": ("SKU en la carga anterior", "unidades"),
+    "delta_mg_pp": ("Variación % MG", "pp"), "delta_mgd_pp": ("Variación % MGD", "pp"),
+    "brecha_actual_pp": ("Brecha MG−MGD actual", "pp"), "brecha_previa_pp": ("Brecha MG−MGD comparable", "pp"),
+    "brecha_delta_pp": ("Variación de la brecha", "pp"), "sku_comparables": ("SKU con precio comparable", "unidades"),
+    "peso_actual_pct": ("Peso actual", "porcentaje"), "peso_previo_pct": ("Peso anterior de esos clientes", "porcentaje"),
     "abc_a": ("Clase A", "unidades"), "abc_b": ("Clase B", "unidades"), "abc_c": ("Clase C", "unidades"),
 }
 UNIDADES = {"eur": "€", "porcentaje": "%", "pp": "p. p.", "dias": "días", "unidades": ""}
@@ -247,12 +269,14 @@ def tarjetas_visibles(vista: dict) -> list[dict]:
     cards = []
     for key, value in data.items():
         if not isinstance(value, (int, float)) or isinstance(value, bool):
-            if value is not None or indicators.get("tipo") != "ejecutivo":
+            if value is not None or indicators.get("tipo") not in {"ejecutivo", "marco"}:
                 continue
         column = _column(key, "resumen", unit, vista.get("periodo_actual"), vista.get("periodo_anterior"))
         if column and column["unidad"] != "texto":
+            if indicators.get("tipo") == "marco" and key in {"margen_pct", "mgd_pct"}:
+                column["etiqueta"] = "% MG" if key == "margen_pct" else "% MGD"
             cards.append({**column, "valor": _scalar(value)})
-        if len(cards) == 6:
+        if len(cards) == (10 if indicators.get("tipo") == "marco" else 6):
             break
     return cards
 

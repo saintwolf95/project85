@@ -94,6 +94,155 @@ class PlanAnaliticoVentas:
     consultas: tuple[ConsultaAnalitica, ...]
 
 
+def recortar_marco_ventas(db, empresa_id, intento, fuente, hoy):
+    """Un corte de carga empresarial evita confundir inactividad del filtro con falta de carga."""
+    from dataclasses import replace
+    from .copilot_orchestrator import _periodo_interanual_equivalente
+    from sqlalchemy import text
+
+    inicio, fin = intento.fecha_inicio, intento.fecha_fin
+    en_curso = fin >= hoy and intento.periodo != "hoy"
+    if en_curso:
+        ultima = db.execute(text(f"""
+            SELECT MAX(v.fecha_venta) FROM {fuente} v JOIN productos p ON p.id=v.producto_id
+            WHERE p.empresa_id=:empresa_id AND v.fecha_venta BETWEEN :inicio AND :fin
+        """), {"empresa_id": empresa_id, "inicio": inicio, "fin": hoy}).scalar()
+        if ultima:
+            fin = date.fromisoformat(str(ultima)[:10])
+            if (intento.periodo or "").startswith("ultimos_"):
+                inicio = fin - (intento.fecha_fin - intento.fecha_inicio)
+        else:
+            fin = min(fin, hoy)
+    if intento.plan_comparacion == "periodo_anterior" and intento.periodo == "mes_actual":
+        fin_mes_previo = inicio - timedelta(days=1)
+        inicio_mes_previo = fin_mes_previo.replace(day=1)
+        previo = (inicio_mes_previo, fin_mes_previo)
+    elif intento.comparacion and intento.fecha_inicio_comparacion and intento.plan_comparacion != "yoy":
+        previo = (intento.fecha_inicio_comparacion, intento.fecha_fin_comparacion)
+    else:
+        previo = _periodo_interanual_equivalente(inicio, fin)
+    parametros = {**intento.parametros, "fecha_inicio": inicio, "fecha_fin": fin,
+                  "fecha_inicio_comparacion": previo[0], "fecha_fin_comparacion": previo[1]}
+    tipo_comparacion = intento.plan_comparacion if intento.plan_comparacion not in {None, "ninguna"} else (
+        "explicita" if intento.comparacion and intento.fecha_inicio_comparacion else "yoy"
+    )
+    return replace(intento, fecha_inicio=inicio, fecha_fin=fin, comparacion=True, plan_comparacion=tipo_comparacion,
+                   fecha_inicio_comparacion=previo[0], fecha_fin_comparacion=previo[1],
+                   parametros=parametros), en_curso
+
+
+def centimos_marco(valor):
+    from decimal import Decimal, ROUND_HALF_UP
+    return Decimal(str(valor or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def cobertura_marco_equivalente(resumen, actual, previo):
+    """No convierte dos periodos con cargas parciales distintas en variación comercial."""
+    def extremos(sufijo, fechas):
+        dias = [resumen.get(f"fecha_{tipo}_{sufijo}") for tipo in ("minima", "maxima")]
+        if not all(dias):
+            return None
+        minimo, maximo = (date.fromisoformat(str(dia)[:10]) for dia in dias)
+        return (minimo - fechas[0]).days, (fechas[1] - maximo).days
+    a, b = extremos("actual", actual), extremos("anterior", previo)
+    if a is None or b is None or a != b:
+        return False
+    dias_posibles_diferencia = (actual[1] - actual[0]).days - (previo[1] - previo[0]).days
+    return abs(resumen["dias_actuales"] - resumen["dias_anteriores"]) <= abs(dias_posibles_diferencia)
+
+
+def construir_arbol_marco(filas, resumen, *, comparable=True):
+    """Cierra sobre totales calculados independientemente; no publica un árbol incoherente."""
+    if not filas or not resumen["dias_actuales"] or not resumen["dias_anteriores"]:
+        return {}, "No disponible: faltan ventas observadas en uno de los tramos."
+    if not comparable:
+        return {}, "No verificable: la cobertura de ventas observada no es equivalente entre los dos tramos."
+    primera = filas[0]
+    actual, anterior = (centimos_marco(resumen[k]) for k in ("ventas_eur", "ventas_periodo_anterior"))
+    if (centimos_marco(primera["total_actual"]) != actual or centimos_marco(primera["total_previo"]) != anterior):
+        return {}, "Error de cuadre: no se publican los desgloses."
+    bajas, altas, hijos, padres = [], [], [], {}
+
+    def fila(nombre, actual, previo):
+        actual, previo = centimos_marco(actual), centimos_marco(previo)
+        delta = actual - previo
+        return {"entidad": nombre, "ventas_periodo_actual": float(actual),
+                "ventas_periodo_anterior": float(previo), "variacion_eur": float(delta),
+                "variacion_pct": float(delta * 100 / previo) if previo > 0 else None}
+
+    for r in filas:
+        if r["padre"] is None:
+            continue
+        if r["padre"] not in padres:
+            padre = fila(r["padre"], r["ahora"], r["antes"])
+            padres[r["padre"]] = padre["variacion_eur"]
+            (bajas if padre["variacion_eur"] < 0 else altas).append(padre)
+        if r["hijo"] is not None and padres[r["padre"]]:
+            hijo = fila(r["hijo"], r["hijo_actual"], r["hijo_previo"])
+            hijos.append({"nodo_padre": r["padre"], **hijo,
+                          "aporte_pct": 100 * hijo["variacion_eur"] / padres[r["padre"]]})
+
+    caidas = sum((centimos_marco(r["variacion_eur"]) for r in bajas), centimos_marco(0))
+    subidas = sum((centimos_marco(r["variacion_eur"]) for r in altas), centimos_marco(0))
+    delta = actual - anterior
+    return {"marco_caidas": bajas, "marco_subidas": altas[::-1], "marco_contribuyentes": hijos,
+            "marco_cuadre": [{"caidas_eur": float(caidas), "subidas_eur": float(subidas),
+                              "resto_eur": float(delta - caidas - subidas),
+                              "variacion_eur": float(delta)}]}, ""
+
+
+def proyeccion_comparativa_marco(filas, medida, comparable):
+    """Un único contrato para filas de ranking, desglose y serie."""
+    columna = {"ventas_eur": "venta", "ventas_unidades": "unidades", "margen_eur": "mg",
+               "mgd_eur": "mgd", "margen_pct": "mg", "mgd_pct": "mgd", "clientes_activos": "clientes",
+               "beneficio_eur": "mg", "resumen_financiero": "venta"}[medida]
+    es_tasa = medida.endswith("_pct")
+
+    def valor(r, lado):
+        x = r[f"{columna}_{lado}"]
+        if es_tasa:
+            ventas = r[f"venta_{lado}"]
+            return 100 * float(x or 0) / float(ventas) if ventas and ventas > 0 else None
+        if medida in {"ventas_eur", "margen_eur", "mgd_eur", "beneficio_eur", "resumen_financiero"}:
+            return float(centimos_marco(x))
+        return float(x or 0)
+
+    for r in filas:
+        actual = valor(r, "actual")
+        previo = valor(r, "previo") if comparable else None
+        delta = (actual - previo) if actual is not None and previo is not None else None
+        if delta is not None and not es_tasa:
+            delta = float(centimos_marco(delta))
+        identidad = {"entidad": r["entidad"]}
+        if r.get("tipo") == "sku":
+            referencia, sep, nombre = r["entidad"].partition(" · ")
+            identidad = {"referencia": referencia, "nombre": nombre if sep else referencia}
+        yield {**identidad, "periodo_actual": actual, "periodo_anterior": previo,
+               "variacion_pp" if es_tasa else "variacion_absoluta": delta,
+               "variacion_pct": delta * 100 / previo if not es_tasa and delta is not None and previo > 0 else None}
+
+
+def margen_marco(filas, comparable):
+    """El efecto aritmético del precio no prueba causalidad. MG−MGD es un proxy."""
+    if not comparable:
+        return []
+    respuesta = []
+    for r in filas:
+        va, vp = float(r["va"]), float(r["vp"])
+        if va <= 0 or vp <= 0:
+            continue
+        mg_a, mg_p = 100 * float(r["mga"]) / va, 100 * float(r["mgp"]) / vp
+        mgd_a, mgd_p = 100 * float(r["mgda"]) / va, 100 * float(r["mgdp"]) / vp
+        brecha_a, brecha_p = mg_a - mgd_a, mg_p - mgd_p
+        respuesta.append({"entidad": r["entidad"], "margen_pct": mg_a, "mgd_pct": mgd_a,
+                          "delta_mg_pp": mg_a - mg_p, "delta_mgd_pp": mgd_a - mgd_p,
+                          "brecha_actual_pp": brecha_a, "brecha_previa_pp": brecha_p,
+                          "brecha_delta_pp": brecha_a - brecha_p,
+                          "efecto_precio_eur": None if r["efecto_precio_eur"] is None else float(centimos_marco(r["efecto_precio_eur"])),
+                          "sku_comparables": r["sku_comparables"]})
+    return respuesta
+
+
 def es_pregunta_gerencial(texto: str) -> bool:
     """Identifica preguntas que exigen diagnostico y no un total aislado."""
     if "Ã" in texto or "Â" in texto:

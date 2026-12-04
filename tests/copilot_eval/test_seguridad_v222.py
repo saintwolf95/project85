@@ -24,6 +24,12 @@ def _sin_otra_empresa(valor):
     assert not re.search(r'\bC12\b', serializado)
 
 
+def _muestra_cliente_propio(respuesta):
+    # La interfaz nueva presenta los nombres en las tablas, no en la narración.
+    return "Cliente ficticio 1" in respuesta["reply"] or "Cliente ficticio 1" in json.dumps(
+        respuesta["resultado"]["bloques"], ensure_ascii=False)
+
+
 def test_referencia_de_cliente_cruzada_en_copilot_y_control_ia(monkeypatch):
     from app.agent_investigations import collect_evidence
     from app.agent_metrics import build_company_data_readiness
@@ -42,7 +48,7 @@ def test_referencia_de_cliente_cruzada_en_copilot_y_control_ia(monkeypatch):
 
         nativo = post(c, "Ventas por cliente en noviembre de 2026", structured=True)
         multi = post(c, ORIGEN, structured=True)
-        assert "Cliente ficticio 1" in nativo["reply"]
+        assert _muestra_cliente_propio(nativo)
         assert any(b["clave"] == "cliente" and b["estado"] == "calculado"
                    for b in multi["resultado"]["bloques"])
         assert not proveedor.llamadas
@@ -57,7 +63,7 @@ def test_referencia_de_cliente_cruzada_en_copilot_y_control_ia(monkeypatch):
         })
         plan = post(c, pregunta, structured=True)
         assert len(proveedor.llamadas) == 1
-        assert "Cliente ficticio 1" in plan["reply"]
+        assert _muestra_cliente_propio(plan)
         _sin_otra_empresa(plan)
 
         interaccion = multi["resultado"]["interaccion"]
@@ -65,7 +71,7 @@ def test_referencia_de_cliente_cruzada_en_copilot_y_control_ia(monkeypatch):
         detalle = next(o["id"] for o in fila["opciones"] if o["etiqueta"] == "Ver detalle por cliente")
         accion = post(c, "Explorar", multi["chat_id"], structured=True,
                       accion_message_id=multi["message_id"], accion_id=detalle)
-        assert accion["resultado"] and "Cliente ficticio 1" in accion["reply"]
+        assert accion["resultado"] and _muestra_cliente_propio(accion)
         _sin_otra_empresa(accion)
 
         f = c.post("/api/v1/copilot/vistas", json={"message_id": multi["message_id"]})
@@ -96,6 +102,7 @@ def test_referencia_de_cliente_cruzada_en_copilot_y_control_ia(monkeypatch):
 def test_exporta_evidencia_o_plantilla_y_regenera_sin_sql_del_mensaje(monkeypatch):
     from app.copilot_orchestrator import analizar_intencion, crear_consulta_semantica
     from app.copilot_query_registry import ConsultaRegistrada, referencia_legacy
+    from app.shared_sales import marco_ventas_activo
 
     with entorno(habilitado=False) as (c, factory, m, servicio, _):
         analitica = post(c, "Ventas por cliente en noviembre de 2026", structured=True)
@@ -129,10 +136,12 @@ def test_exporta_evidencia_o_plantilla_y_regenera_sin_sql_del_mensaje(monkeypatc
             ]
         ejecutar = servicio.execute_sql
         historial = []
+        plantillas = []
 
         def observar(db, query, empresa_id, params, **kwargs):
             assert isinstance(query, ConsultaRegistrada)
             historial.append((query.digest, empresa_id, params))
+            plantillas.append(query.plantilla)
             return ejecutar(db, query, empresa_id, params, **kwargs)
 
         monkeypatch.setattr(servicio, "execute_sql", observar)
@@ -150,7 +159,12 @@ def test_exporta_evidencia_o_plantilla_y_regenera_sin_sql_del_mensaje(monkeypatc
         assert len(historial) == 2
         nuevo = post(c, "Regenerar con datos actuales", id_chat, structured=True, refresh_message_id=ilegible)
         assert nuevo["message_id"] != ilegible and nuevo["pregunta"] == pregunta and nuevo["resultado"]
-        assert len(historial) == 3  # Se ejecutó el plan recién generado, no el del historial.
+        if marco_ventas_activo():
+            assert sorted(plantillas[2:]) == ["copilot.marco.arbol", "copilot.marco.extras",
+                                              "copilot.marco.resumen", "copilot.marco.stock"]
+            assert all(empresa == 7 for _, empresa, _ in historial[2:])
+        else:
+            assert len(historial) == 3  # Se ejecutó el plan recién generado, no el del historial.
 
 
 def guardar(s, m, chat_id, pregunta, artefacto):

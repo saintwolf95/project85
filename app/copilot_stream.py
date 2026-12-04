@@ -1,6 +1,7 @@
 """Canal opcional del turno: nunca modifica sus resultados ni habilita SQL."""
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from threading import Lock
 from typing import Callable
 
 
@@ -8,6 +9,7 @@ from typing import Callable
 class CanalCopilot:
     enviar: Callable[[str, dict], None]
     bloque: int = 0
+    lock: Lock = field(default_factory=Lock)
 
 
 canal = ContextVar("copilot_eventos", default=None)
@@ -22,9 +24,10 @@ def ejecutar_etapa(nombre, consulta, fallo=lambda resultado: False):
     activo = canal.get()
     if activo is None:
         return consulta()
-    activo.bloque += 1
-    detalles = {"id": activo.bloque, "nombre": nombre}
-    emitir("block_started", **detalles)
+    with activo.lock:
+        activo.bloque += 1
+        detalles = {"id": activo.bloque, "nombre": nombre}
+        emitir("block_started", **detalles)
     try:
         datos = consulta()
     except Exception:

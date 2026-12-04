@@ -264,6 +264,7 @@ def decidir(pregunta, contexto_previo=None, *, plazo=PLAZO_S, formato="varias"):
 def observar_ruta(turno, contrato, informe, pregunta, contexto_previo):
     """Etiqueta observada después de ejecutar, sin consultar la etiqueta del router."""
     from .copilot_orchestrator import _es_seguimiento, normalizar_texto
+    from .analitica_ventas import es_pregunta_gerencial
     if turno.ruta == "error":
         return "error"
     if turno.aclaracion_plan or (turno.ruta == "orientacion" and not turno.no_reconocida):
@@ -272,9 +273,10 @@ def observar_ruta(turno, contrato, informe, pregunta, contexto_previo):
         return "fuera_de_alcance"
     if contexto_previo and contrato and _es_seguimiento(pregunta):
         return "seguimiento"
-    if turno.ruta == "dossier":
-        return "gerencial"
     bloques = set((informe or {}).get("resultados", {}))
+    marco = "marco_stock" in bloques
+    if turno.ruta == "dossier" and not marco:
+        return "gerencial"
     plan = (contrato or {}).get("plan_respuesta")
     if plan:
         return {"kpi": "kpi_simple", "subidas_caidas": "ranking"}.get(plan, plan)
@@ -290,5 +292,7 @@ def observar_ruta(turno, contrato, informe, pregunta, contexto_previo):
             if any(f" {palabra} " in f" {q} " for palabra in ("top", "ranking", "mejores", "peores", "menores", "mayores")):
                 return "ranking"
             return "desglose"
+        if marco and (es_pregunta_gerencial(pregunta) or "resumen" in normalizar_texto(pregunta).split()):
+            return "gerencial"
         return "kpi_simple"
     return "otra"

@@ -7,6 +7,7 @@ import unicodedata
 from typing import Any
 from zoneinfo import ZoneInfo
 from .sql_scope import join_cliente
+from .shared_sales import marco_ventas_activo
 
 from .analitica_ventas import crear_cte_abc_ventas, es_pregunta_gerencial, rango_clasificacion_abc
 
@@ -304,6 +305,19 @@ def resolver_periodo(texto: str, hoy: date | None = None) -> tuple[str | None, d
         return "hoy", fecha_hoy, fecha_hoy
     if _contiene(normalizado, ("mes actual", "este mes", "mes en curso")):
         return "mes_actual", fecha_hoy.replace(day=1), fecha_hoy
+    marco_activo = marco_ventas_activo()
+    if marco_activo and _contiene(normalizado, ("este trimestre", "trimestre actual", "trimestre en curso")):
+        inicio = fecha_hoy
+        while (inicio.month - 5) % 3:
+            inicio = inicio.replace(day=1) - timedelta(days=1)
+        return "trimestre_fiscal", inicio.replace(day=1), fecha_hoy
+    if marco_activo and _contiene(normalizado, ("este ano", "en lo que va de ano", "como vamos en el ano")) and not re.search(r"\bfy\s*\d", normalizado):
+        return "anio_fiscal", _inicio_anio_fiscal(fecha_hoy), fecha_hoy
+    if marco_activo and _contiene(normalizado, ("mes pasado", "mes anterior")) and not re.search(
+        r"\b(?:con|contra|frente a|respecto a|vs)\s+(?:el\s+)?mes (?:pasado|anterior)\b", normalizado
+    ):
+        fin = fecha_hoy.replace(day=1) - timedelta(days=1)
+        return "mes_pasado", fin.replace(day=1), fin
     if _contiene(normalizado, ("ano fiscal", "ejercicio fiscal", "inicio fiscal", "acumulado fiscal")):
         return "anio_fiscal", _inicio_anio_fiscal(fecha_hoy), fecha_hoy
 
@@ -375,6 +389,11 @@ def detectar_medida(texto: str) -> tuple[str | None, str | None]:
     # métrica por el orden de las palabras. Se resuelve con un resumen común.
     menciona_ventas = _contiene(normalizado, ("ventas", "venta", "facturacion", "ingresos", "ingreso"))
     menciona_margen = _contiene(normalizado, ("margen", "mg", "mgd", "margen en destino"))
+    if marco_ventas_activo() and (re.search(r"\bcuanto (?:hemos vendido|vendimos|vendemos)\b", normalizado)
+                                 or re.match(r"^vents(?:\s|$)", normalizado)):
+        return "ventas_eur", "ventas"
+    if marco_ventas_activo() and re.search(r"\b(?:mejores clientes|clientes que mas compran)\b", normalizado):
+        return "ventas_eur", "ventas"
     if menciona_ventas and menciona_margen:
         return "resumen_financiero", "ventas"
 
@@ -433,7 +452,9 @@ def detectar_agrupacion(texto: str) -> str | None:
         return "comercial_cliente"
     if _contiene(normalizado, ("por tipo cliente", "por tipo de cliente", "por tipos de cliente")):
         return "tipo_cliente"
-    if _contiene(normalizado, ("por cliente", "por clientes", "cada cliente")):
+    if _contiene(normalizado, ("por cliente", "por clientes", "cada cliente")) or (
+        marco_ventas_activo() and re.search(r"\b(?:top\s*\d*|ranking\s+(?:de\s+)?|mejores|peores)\s+clientes\b", normalizado)
+    ):
         return "cliente"
     if _contiene(normalizado, ("por kd", "kd y no kd")):
         return "kd"
@@ -449,6 +470,10 @@ def detectar_agrupacion(texto: str) -> str | None:
         return "familia"
     if _contiene(normalizado, ("por marca", "por marcas", "cada marca", "cada marcas")):
         return "marca"
+    if marco_ventas_activo():
+        top = re.search(r"\b(?:top\s*\d*|ranking\s+(?:de\s+)?|mejores|peores)\s+(marcas|familias|secciones)\b", normalizado)
+        if top:
+            return {"marcas": "marca", "familias": "familia", "secciones": "seccion"}[top.group(1)]
     if _contiene(normalizado, ("por matriz", "por cuadrante", "matriz abcxyz", "abcxyz")):
         return "matriz"
     return None
@@ -614,6 +639,8 @@ def _es_seguimiento(texto: str) -> bool:
         return False
     if re.match(r"^(y|tambien|también|ademas|además)\b", normalizado):
         return True
+    if marco_ventas_activo() and re.match(r"^[¿ ]*(?:ahora\s+por|solo\s+(?:para|de)|el\s+mismo\s+desglose)\b", normalizado):
+        return True
     if re.match(r"^(compara|comparalo|compararlo|dame|hazme|muestrame|muestra)\b", normalizado) and _contiene(
         normalizado, (
             "lo mismo", "totales", "sumatorio", "ejercicio anterior", "ano anterior",
@@ -683,6 +710,12 @@ def analizar_intencion(
         return None, None
 
     actual = mensajes_usuario[-1]
+    if marco_ventas_activo():
+        normal = normalizar_texto(actual)
+        if re.search(r"\bcompara\w*\b.*\b(?:con otra cosa|con algo mas)\b", normal):
+            return None, "¿Con qué período o entidad quieres hacer la comparación?"
+        if not resolver_periodo(actual)[0] and re.search(r"\bentre (?:dos|estas|esas) fechas\b", normal):
+            return None, "¿Cuáles son las dos fechas del tramo?"
     texto_analizado = actual
     dimensiones = detectar_dimensiones_multiples(actual)
     comparacion_fiscal = _resolver_comparacion_fiscal(actual)
@@ -703,10 +736,13 @@ def analizar_intencion(
     analisis_gerencial = es_pregunta_gerencial(actual)
     if analisis_gerencial and not medida:
         medida, tipo = "ventas_eur", "ventas"
-    if analisis_gerencial and not periodo:
+    marco_activo = marco_ventas_activo()
+    if not marco_activo and analisis_gerencial and not periodo:
         periodo, fecha_inicio, fecha_fin = resolver_periodo("mes actual")
     if analisis_gerencial:
         comparar = True
+    if marco_activo and not medida and re.search(r"\bcomo (?:va|esta)\s+(?:el\s+)?(?:pm|product manager|comercial de factura)\b", normalizar_texto(actual)):
+        medida, tipo = "ventas_eur", "ventas"
     intento_anterior = None
 
     if len(mensajes_usuario) > 1 and _es_seguimiento(actual):
@@ -779,7 +815,15 @@ def analizar_intencion(
         return None, None
 
     if tipo in ("ventas", "rentabilidad") and not periodo:
-        return None, "¿Qué periodo quieres analizar: ayer, mes actual, últimos 30 días o últimos 90 días?"
+        if not marco_activo:
+            return None, "¿Qué periodo quieres analizar: ayer, mes actual, últimos 30 días o últimos 90 días?"
+        ventana = (
+            "ultimos 30 dias" if tipo == "rentabilidad" or any(k in filtros for k in (
+                "product_manager", "comercial_factura", "comercial_cliente", "cliente_pk", "nombre_cliente", "sku"
+            )) else "este año fiscal" if any(k in filtros for k in ("seccion", "marca", "familia"))
+            else "mes actual"
+        )
+        periodo, fecha_inicio, fecha_fin = resolver_periodo(ventana)
 
     dimensiones_cliente = {"cliente", "tipo_cliente", "comercial_cliente", "comercial_factura", "kd"}
     if tipo == "inventario" and (

@@ -67,6 +67,8 @@ def base_analitica(informe, contrato, ruta):
                                              "puente": "puente", "ranking": "ranking"}.get(ruta)
     if not tipo or tipo == "ranking" and not dims:
         tipo = "desglose" if dims else "kpi"
+    if dims and tipo == "gerencial" and "marco_stock" in informe.get("resultados", {}):
+        tipo = "desglose"
     if tipo == "puente" and not dims:
         dims = ["familia"]
     # Una ruta antigua de variación no firma su selector subidas/caídas.
@@ -118,10 +120,10 @@ def _entidad(bloque, i):
     if d not in ORIGENES:
         return None
     fila = _fila(bloque, i)
-    graf = fila.get("agrupacion") or fila.get("referencia") or fila.get(d)
+    graf = fila.get("agrupacion") or fila.get("referencia") or fila.get(d) or fila.get("entidad")
     nombre = fila.get("nombre") or graf
     if d == "sku":
-        valor = fila.get("referencia") or fila.get("sku") or fila.get("codigo")
+        valor = fila.get("referencia") or fila.get("sku") or fila.get("codigo") or (str(graf).split(" · ", 1)[0] if graf and " · " in str(graf) else None)
     elif d == "cliente":
         valor = fila.get("codigo") or (str(graf).split(" · ", 1)[0] if graf and " · " in str(graf) else None)
     else:

@@ -40,6 +40,10 @@ class ConsultaRegistrada(str):
 _INTERNAS = MappingProxyType(dict.fromkeys((
     "copilot.kpi_ventas", "copilot.kpi_clientes", "copilot.multidimensional",
     "copilot.financiero", "copilot.ultimo_dato", "copilot.dossier", "copilot.semantica",
+    "copilot.marco.resumen", "copilot.marco.arbol", "copilot.marco.stock",
+    "copilot.marco.extras", "copilot.marco.posicion",
+    "copilot.marco.desglose", "copilot.marco.serie", "copilot.marco.margen", "copilot.marco.inventario",
+    "copilot.marco.corte_stock",
 ), 1))
 
 

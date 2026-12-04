@@ -15,10 +15,15 @@ class SharedSalesTests(unittest.TestCase):
         with self.engine.begin() as db:
             db.execute(text("CREATE TABLE productos (id INTEGER PRIMARY KEY, empresa_id INTEGER, sku TEXT, nombre TEXT, familia TEXT, marca TEXT, familia_marca TEXT, seccion TEXT, product_manager TEXT)"))
             db.execute(text("CREATE TABLE clientes (id INTEGER PRIMARY KEY, empresa_id INTEGER, cliente_pk TEXT, nombre TEXT)"))
-            db.execute(text("CREATE TABLE ventas_historicas (producto_id INTEGER, cliente_id INTEGER, fecha_venta DATE, ingreso_total NUMERIC, cantidad_vendida NUMERIC)"))
+            db.execute(text("""CREATE TABLE ventas_historicas (
+                producto_id INTEGER, cliente_id INTEGER, fecha_venta DATE, ingreso_total NUMERIC,
+                cantidad_vendida NUMERIC, margen_bruto_eur NUMERIC NOT NULL DEFAULT 0,
+                margen_destino_eur NUMERIC NOT NULL DEFAULT 0)"""))
             db.execute(text("INSERT INTO productos VALUES (1, 7, 'A', 'Caída', 'F', 'Marca', 'F-Marca', 'S1', 'PM'), (2, 7, 'B', 'Subida', 'F', 'Marca', 'F-Marca', 'S2', 'PM'), (3, 7, 'C', 'Nuevo', 'F', 'Otra', 'F-Otra', 'S3', 'PM'), (4, 8, 'X', 'Otra empresa', 'F', 'Marca', 'F-Marca', 'S1', 'PM')"))
             db.execute(text("INSERT INTO clientes VALUES (1, 7, 'C1', 'Cliente uno'), (2, 7, 'C2', 'Cliente dos'), (3, 8, 'C3', 'Ajeno')"))
-            db.execute(text("INSERT INTO ventas_historicas VALUES (1, 1, '2025-05-01', 100, 2), (2, 2, '2025-05-10', 20, 1), (1, 1, '2026-05-01', 50, 1), (2, 2, '2026-05-10', 70, 2), (3, 2, '2026-05-10', 20, 1), (4, 3, '2026-05-10', 9999, 1)"))
+            db.execute(text("""INSERT INTO ventas_historicas (producto_id,cliente_id,fecha_venta,ingreso_total,cantidad_vendida)
+                VALUES (1, 1, '2025-05-01', 100, 2), (2, 2, '2025-05-10', 20, 1), (1, 1, '2026-05-01', 50, 1),
+                       (2, 2, '2026-05-10', 70, 2), (3, 2, '2026-05-10', 20, 1), (4, 3, '2026-05-10', 9999, 1)"""))
         self.actual = (date(2026, 5, 1), date(2026, 5, 10))
         self.anterior = (date(2025, 5, 1), date(2025, 5, 10))
 

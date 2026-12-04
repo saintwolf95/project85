@@ -10,6 +10,7 @@ slowapi==0.1.10
 pydantic==2.14.4
 pydantic-settings==2.16.4
 openai==3.63.0
+httpx==0.29.0
 cachetools==8.0.5
 python-jose[cryptography]==3.5.0
 python-multipart==0.0.34
